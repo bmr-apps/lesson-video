@@ -20,7 +20,6 @@ const BAND_X = 866;          // 오른쪽 강사 스튜디오 시작
 const BAND_W = W - BAND_X;
 const CW = 784;              // 내용 열 너비 (강사 자리를 비워 둔다)
 
-const MOOD_COLOR = { happy: CY, explain: PU, question: YE, encourage: GR };
 
 export const fontOf = (size, weight = 800) => `${weight} ${size}px ${FONT}`;
 
@@ -231,9 +230,7 @@ function drawStudioBand(ctx) {
 /** 장면 삽화 — 스튜디오 벽에 붙인 작은 액자 */
 function drawArtCard(ctx, scene, t, y) {
   const x = 906; const w = 288; const h = 176;
-  const a = reveal({ p: 1, tScene: t }, 0, 0.6);
   ctx.save();
-  ctx.globalAlpha *= 0.9 + 0.1 * a;
   ctx.shadowColor = 'rgba(17,17,17,0.28)';
   ctx.shadowBlur = 16;
   ctx.shadowOffsetY = 6;
