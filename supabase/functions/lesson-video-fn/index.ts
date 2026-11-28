@@ -479,6 +479,7 @@ async function ttsOnce(chunk: string, o: { voice: { gemini: string; edge: string
   const tryGemini = want === 'auto' || want === 'gemini';
   const tryEdge = want === 'auto' || want === 'edge';
   const tryGoogle = want === 'auto' || want === 'edge' || want === 'google';
+  if (want === 'gemini') return await geminiTts(chunk, v.gemini);
   if (tryGemini) {
     try { return await geminiTts(chunk, v.gemini); }
     catch (e) { console.log(FN, 'gemini tts skip', ((e as { status?: number }).status ?? 0), String((e as Error).message).slice(0, 120)); }
@@ -533,8 +534,9 @@ async function tts(req: Request): Promise<Response> {
       voice = r.voice;
       parts.push(toBase64(r.bytes));
     } catch (e) {
-      console.error(FN, 'tts fail', (e as Error).message);
-      return json(req, 200, { ok: false, fallback: 'browser', error: '서버 음성 합성을 쓰지 못했습니다.', tried: chunks.length });
+      const msg = (e as Error).message;
+      console.error(FN, 'tts fail', msg);
+      return json(req, 200, { ok: false, fallback: 'browser', error: '서버 음성 합성을 쓰지 못했습니다.', detail: msg, status: (e as { status?: number }).status ?? 0, tried: chunks.length });
     }
   }
   const main = used[0] && used.every((x) => x === used[0]) ? used[0] : (used[0] ?? 'google-tts');
