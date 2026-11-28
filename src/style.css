@@ -229,7 +229,7 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; }
   .editor .field:nth-child(1) { grid-column: 1 / -1; }
   .work { grid-template-columns: 1fr; }
   .scene-panel { position: static; max-height: none; }
-  .scene-lit { max-height: 42vh; }
+  .scene-list { max-height: 46vh; }
   .make-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 720px) {
