@@ -629,7 +629,7 @@ async function makeVideo() {
         },
         shouldStop: () => state.cancel,
       });
-      if (res.canceled) { toast('영상 만들기를 멈췄어요.'); return; }
+      if (res.canceled) { $('#rec-status').textContent = '멈췄어요. [다시 만들기]를 누르면 새로 만들 수 있어요.'; toast('영상 만들기를 멈췄어요.'); return; }
       blob = res.blob;
       ms = res.ms;
       quiet = !res.audioCodec;
@@ -648,7 +648,7 @@ async function makeVideo() {
         shouldStop: () => state.cancel,
         beforeRun: () => scheduleAudio(e, segs, { bank, avatar: avatarId(), rate: rateOf(), detune: detuneOf(), startAt: 0 }),
       });
-      if (state.cancel) { toast('영상 만들기를 멈췄어요.'); return; }
+      if (state.cancel) { $('#rec-status').textContent = '멈췄어요. [다시 만들기]를 누르면 새로 만들 수 있어요.'; toast('영상 만들기를 멈췄어요.'); return; }
       blob = rec?.blob;
       ms = Date.now() - startedAt;
       if (blob && String(blob.type).includes('webm') && !rec.stopped) {
