@@ -3,31 +3,223 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>별무리 비디오 · 준비 중 · BMR APPS</title>
-<meta name="description" content="별무리 비디오 — 준비 중인 페이지입니다 (BMR APPS)">
+<title>별무리 비디오 · 수업 영상 제작기 · BMR APPS</title>
+<meta name="description" content="수업 자료를 넣으면 AI가 슬라이드·대본·아바타·음성까지 만드는 수업 영상 제작기 (별무리 비디오 · BMR APPS)">
 <meta name="theme-color" content="#0abbee">
-<meta name="robots" content="noindex">
 <link rel="icon" href="https://psupfmarnyxontorftio.supabase.co/functions/v1/hub-favicon?slug=lesson-video">
 </head>
 <body>
-<!-- 준비 중 안내 페이지입니다. 앱을 만들면 이 파일(index.html)을 내 앱 화면으로 바꾸세요.
-     개발에 필요한 정보는 BMR APPS 허브의 '내 서비스 정보 → 개발 정보'와 저장소 README.md 에 있습니다. -->
 <header class="top">
-  <a class="mark" href="https://apps.bmrschool.net/" aria-label="BMR APPS 메인 화면"><span>BMR</span><span>APPS</span></a>
+  <a class="brand" href="./" aria-label="별무리 비디오 첫 화면">
+    <svg class="logo" viewBox="0 0 52 52" aria-hidden="true">
+      <rect x="2" y="2" width="48" height="48" fill="#111111"/>
+      <rect x="7" y="12" width="38" height="7" fill="#ffdc1a"/>
+      <path d="M8 22h36v22H8z" fill="#0abbee"/>
+      <path d="M22 27.5v11l9-5.5z" fill="#111111"/>
+      <path d="M37 9.5l1.7 3.6 3.9.5-2.9 2.7.8 3.9-3.5-2-3.5 2 .8-3.9-2.9-2.7 3.9-.5z" fill="#ffffff"/>
+    </svg>
+    <span class="brand-name"><b>별무리 비디오</b><small>수업 영상 제작기</small></span>
+  </a>
+  <div class="top-right">
+    <button class="btn small ghost" id="btn-help" type="button">사용법</button>
+    <span class="who" id="who">손님</span>
+    <button class="btn small" id="btn-login" type="button">구글 로그인</button>
+    <button class="btn small ghost" id="btn-logout" type="button" hidden>로그아웃</button>
+  </div>
 </header>
-<main class="wrap">
+
+<main class="page">
   <section class="hero">
-    <div class="copy">
-      <span class="eyebrow">준비 중</span>
-      <h1 data-app-name>별무리 비디오</h1>
-      <p class="desc" data-app-desc hidden></p>
-      <p class="notice"><b>준비 중인 페이지입니다.</b> 곧 이 주소에서 서비스를 열 예정이에요.</p>
-      <a class="btn" href="https://apps.bmrschool.net/">BMR APPS 서비스 둘러보기</a>
+    <div class="hero-copy">
+      <span class="eyebrow">AI 수업 영상 제작기</span>
+      <h1>수업 자료를 넣으면<br><em>영상 한 편</em>이 나옵니다</h1>
+      <p>자료를 붙여넣고 AI로 장면을 만들면 슬라이드·대본·아바타 표정·한국어 음성까지 한 번에 준비돼요. 완성된 16:9 영상은 브라우저에서 바로 내려받을 수 있습니다.</p>
+      <div class="hero-tags">
+        <span>PDF·텍스트 자료</span><span>장면 편집</span><span>립싱크 아바타</span><span>음성 포함 영상</span>
+      </div>
     </div>
-    <div class="art" aria-hidden="true"><i class="a"></i><i class="b"></i><i class="c"></i><i class="d"></i><i class="e"></i><i class="f"></i></div>
+    <div class="hero-art">
+      <canvas id="hero-canvas" width="1280" height="720" aria-label="수업 영상 예시 화면"></canvas>
+      <span class="hero-badge">예시 화면</span>
+    </div>
+  </section>
+
+  <nav class="stepper" id="stepper" aria-label="진행 단계">
+    <button class="step on" data-go="1" type="button"><b>1</b><span>수업 자료</span></button>
+    <button class="step" data-go="2" type="button"><b>2</b><span>장면 편집</span></button>
+    <button class="step" data-go="3" type="button"><b>3</b><span>영상 만들기</span></button>
+  </nav>
+
+  <!-- ───────── 1단계 ───────── -->
+  <section class="panel" id="panel-1">
+    <div class="card form-card">
+      <div class="card-head"><h2>수업 정보</h2><span class="tag">1단계</span></div>
+      <div class="grid-form">
+        <div class="field wide"><label for="in-title">수업 제목</label><input id="in-title" maxlength="80" placeholder="예: 광합성의 원리"></div>
+        <div class="field"><label for="in-subject">과목</label><input id="in-subject" maxlength="30" placeholder="과학"></div>
+        <div class="field"><label for="in-grade">학년</label><input id="in-grade" maxlength="30" placeholder="중학교 2학년"></div>
+        <div class="field"><label for="in-style">설명 방식</label><select id="in-style"></select></div>
+        <div class="field"><label for="in-tone">목소리 톤</label><select id="in-tone">
+          <option value="0">보통</option><option value="-120">낮게</option><option value="120">높게</option>
+        </select></div>
+        <div class="field"><label for="in-speed">말하는 속도</label><select id="in-speed">
+          <option value="0.9">조금 느리게</option><option value="1" selected>보통</option><option value="1.12">조금 빠르게</option>
+        </select></div>
+        <fieldset class="field wide"><legend>영상 길이</legend><div class="chips" id="dur-chips"></div></fieldset>
+        <fieldset class="field wide"><legend>아바타 캐릭터</legend><div class="avatars" id="avatar-cards"></div></fieldset>
+      </div>
+    </div>
+
+    <div class="card source-card">
+      <div class="card-head">
+        <h2>수업 자료</h2>
+        <div class="row wrap">
+          <span class="count" id="src-count">0자</span>
+          <button class="btn small" id="btn-file" type="button">📄 파일 불러오기</button>
+          <button class="btn small ghost" id="btn-sample" type="button">예시 자료 넣기</button>
+          <input type="file" id="file-input" accept=".txt,.md,.markdown,.pdf,text/plain,application/pdf" hidden>
+        </div>
+      </div>
+      <textarea id="in-source" rows="10" spellcheck="false" placeholder="수업 자료를 여기에 붙여넣으세요.&#10;PDF·txt·md 파일을 불러올 수도 있어요."></textarea>
+      <p class="hint" id="src-hint">PDF는 브라우저 안에서 글자만 뽑아 씁니다 — 파일이 서버로 올라가지 않아요. 자료는 30자 이상 넣어 주세요.</p>
+    </div>
+
+    <div class="card gen-card">
+      <div class="gen-row">
+        <button class="btn primary big" id="btn-generate" type="button">✨ AI로 영상 구성 만들기</button>
+        <button class="btn big" id="btn-demo" type="button">샘플로 둘러보기</button>
+      </div>
+      <p class="hint" id="gen-hint">로그인하면 학교 공용 AI(<b>Gemini</b>)가 자료를 읽고 장면별 슬라이드·대본·아바타 표정을 만들어 줍니다. 로그인 없이도 간이 구성으로 끝까지 체험할 수 있어요.</p>
+      <div class="progress" id="gen-progress" hidden>
+        <div class="bar"><i id="gen-bar"></i></div>
+        <span id="gen-status">AI가 자료를 읽고 있어요…</span>
+      </div>
+    </div>
+
+    <div class="card projects-card" id="projects-card" hidden>
+      <div class="card-head"><h2>내 프로젝트</h2><span class="hint">로그인한 계정에 저장된 수업 영상 구성</span></div>
+      <div class="row wrap">
+        <select id="proj-list" aria-label="저장한 프로젝트 목록"><option value="">불러올 프로젝트를 고르세요</option></select>
+        <button class="btn small" id="btn-load" type="button">불러오기</button>
+        <button class="btn small ghost" id="btn-save" type="button">💾 저장</button>
+        <button class="btn small danger" id="btn-delete" type="button">삭제</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ───────── 2단계 ───────── -->
+  <section class="panel" id="panel-2" hidden>
+    <div class="work">
+      <aside class="card scene-panel">
+        <div class="panel-head">
+          <h2>장면 <em id="scene-count">0</em></h2>
+          <button class="btn small" id="btn-add" type="button">+ 추가</button>
+        </div>
+        <ol class="scene-list" id="scene-list"></ol>
+        <div class="panel-foot">
+          <button class="btn small ghost" id="btn-back1" type="button">← 자료 고치기</button>
+          <button class="btn small" id="btn-regen" type="button">✨ AI로 다시</button>
+        </div>
+      </aside>
+
+      <div class="stage-col">
+        <div class="card stage-card">
+          <div class="canvas-box">
+            <canvas id="stage" width="1280" height="720" aria-label="수업 영상 미리보기"></canvas>
+            <div class="canvas-note" id="canvas-note" hidden>장면을 고르면 여기에 미리보기가 나와요</div>
+          </div>
+          <div class="player-bar">
+            <button class="btn play" id="btn-play" type="button">▶ 재생</button>
+            <button class="btn small" id="btn-prev" type="button" aria-label="이전 장면">◀</button>
+            <button class="btn small" id="btn-next" type="button" aria-label="다음 장면">▶</button>
+            <span class="time" id="play-time">1 / 1 · 0:00</span>
+            <label class="check"><input type="checkbox" id="chk-sub" checked> 자막</label>
+            <span class="voice-state" id="voice-state">음성 준비 중…</span>
+          </div>
+          <div class="timeline" aria-hidden="true"><i id="tl-fill"></i></div>
+        </div>
+
+        <div class="card editor" id="editor">
+          <div class="editor-head">
+            <h3>장면 <em id="ed-index">1</em> 편집</h3>
+            <div class="row wrap">
+              <button class="btn small" data-move="-1" type="button">▲ 위로</button>
+              <button class="btn small" data-move="1" type="button">▼ 아래로</button>
+              <button class="btn small" data-dup type="button">복제</button>
+              <button class="btn small danger" data-del type="button">삭제</button>
+            </div>
+          </div>
+          <div class="grid-form">
+            <div class="field wide"><label for="ed-title">제목</label><input id="ed-title" maxlength="70"></div>
+            <div class="field"><label for="ed-badge">표제어</label><input id="ed-badge" maxlength="12"></div>
+            <div class="field"><label for="ed-layout">레이아웃</label><select id="ed-layout"></select></div>
+            <div class="field"><label for="ed-mood">아바타 표정</label><select id="ed-mood"></select></div>
+            <div class="field"><label for="ed-dur">길이(초)</label><input id="ed-dur" type="number" min="4" max="60" step="1"></div>
+            <div class="field wide"><label for="ed-points">핵심 요점 <small>한 줄에 하나 (비교는 ‘왼쪽: 내용 / 오른쪽: 내용’)</small></label><textarea id="ed-points" rows="4"></textarea></div>
+            <div class="field wide"><label for="ed-script">내레이션 대본 <small id="ed-script-info"></small></label><textarea id="ed-script" rows="4"></textarea></div>
+            <div class="field wide"><label for="ed-visual">화면 메모</label><input id="ed-visual" maxlength="60"></div>
+          </div>
+          <p class="hint">대본을 고치면 그 장면의 음성을 다시 받아요. 자막과 입 모양은 대본을 따라 움직입니다.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ───────── 3단계 ───────── -->
+  <section class="panel" id="panel-3" hidden>
+    <div class="make-grid">
+      <div class="card summary-card">
+        <div class="card-head"><h2>영상 정보</h2><span class="tag">3단계</span></div>
+        <dl class="summary">
+          <div><dt>제목</dt><dd id="sum-title">-</dd></div>
+          <div><dt>장면</dt><dd id="sum-scenes">-</dd></div>
+          <div><dt>길이</dt><dd id="sum-length">-</dd></div>
+          <div><dt>아바타</dt><dd id="sum-avatar">-</dd></div>
+          <div><dt>음성</dt><dd id="sum-voice">-</dd></div>
+          <div><dt>자막</dt><dd id="sum-sub">켜짐</dd></div>
+          <div><dt>해상도</dt><dd>1280 × 720 (16:9)</dd></div>
+        </dl>
+        <button class="btn primary big" id="btn-record" type="button">🎬 영상 만들기</button>
+        <button class="btn big danger" id="btn-cancel" type="button" hidden>중단</button>
+        <div class="progress" id="rec-progress" hidden>
+          <div class="bar"><i id="rec-bar"></i></div>
+          <span id="rec-status">영상을 만들고 있어요…</span>
+        </div>
+        <p class="hint">영상은 이 브라우저에서 실시간으로 만들어져요(영상 길이만큼 걸립니디). 만드는 동안 탭을 닫거나 다른 앱으로 전환하지 마세요.</p>
+      </div>
+
+      <div class="card result-card">
+        <div class="card-head"><h2>완성된 영상</h2><span class="tag" id="result-tag" hidden>WebM</span></div>
+        <div class="video-box" id="video-box"><p class="empty">아직 만든 영상이 없어요.<br>왼쪽 <b>🎬 영상 만들기</b>를 눌러 주세요.</p></div>
+        <div class="row wrap" id="result-actions" hidden>
+          <a class="btn primary" id="btn-download" download="lesson-video.webm">⬇ 내려받기</a>
+          <button class="btn small ghost" id="btn-newtake" type="button">다시 만들기</button>
+          <span class="hint" id="result-info"></span>
+        </div>
+      </div>
+    </div>
   </section>
 </main>
-<footer class="foot">별무리 개발자들이 함께 만들고 나누는 공간 · <a href="https://apps.bmrschool.net/">BMR APPS</a></footer>
-<script type="module" src="/src/main.js"></script>
+
+<footer class="foot">
+  <span>별무리 개발자들이 함께 만들고 나누는 공간 · <a href="https://apps.bmrschool.net/">BMR APPS</a></span>
+  <span class="foot-note">영상은 이 브라우저에서 만들어지고 서버에 저장되지 않아요.</span>
+</footer>
+
+<div class="toast" id="toast" role="status" hidden></div>
+
+<dialog id="help" class="help">
+  <h2>별무리 비디오 사용법</h2>
+  <ol>
+    <li><b>수업 자료</b>를 넣고 제목·과목·학년·길이·아바타를 고릅니다. PDF·txt·md 파일도 불러올 수 있어요.</li>
+    <li><b>✨ AI로 영상 구성 만들기</b>를 누르면 장면별 슬라이드·대본·아바타 표정이 만들어집니다. (로그인 필요 · 로그인 없이도 ‘샘플로 둘러보기’로 체험)</li>
+    <li><b>장면 편집</b>에서 제목·요점·대본·표정·길이를 고치고 순서를 바꿉니다. 오른쪽 미리보기로 확인하세요.</li>
+    <li><b>영상 만들기</b>에서 🎬 버튼을 누르면 음성이 들어간 <b>.webm</b> 영상이 만들어집니다. 길이만큼 시간이 걸리고, 끝나면 바로 재생·내려받기할 수 있어요.</li>
+  </ol>
+  <p class="hint">웹m은 유튜브·프레젠테이션에 바로 올릴 수 있고, mp4가 필요하면 영상 편집 도구에서 한 번 변환해 주세요. 음성 합성이 안 되는 환경에서는 자막과 알림음으로 영상이 만들어집니다.</p>
+  <div class="row"><button class="btn" id="btn-help-close" type="button">알겠어요</button></div>
+</dialog>
+
+<script type="module" src="./src/main.js"></script>
 </body>
 </html>
