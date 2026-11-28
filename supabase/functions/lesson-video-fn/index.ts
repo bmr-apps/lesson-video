@@ -320,12 +320,12 @@ async function tts(req: Request): Promise<Response> {
   if (t.length > 8000) return json(req, 413, { error: '음성 요청이 너무 큽니다.' });
   let b: Record<string, unknown>;
   try { b = JSON.parse(t || '{}') as Record<string, unknown>; } catch { return json(req, 400, { error: 'JSON 형식이 아닙니다.' }); }
-  const text = String(typeof b.text === 'string' ? b.text : '').trim().slice(0, 620);
+  const text = String(typeof b.text === 'string' ? b.text : '').trim().slice(0, 1000);
   const voice = /^ko-KR-[A-Za-z]+Neural$/.test(String(b.voice ?? '')) ? String(b.voice) : 'ko-KR-SunHiNeural';
   const provider = ['auto', 'google', 'edge'].includes(String(b.provider)) ? String(b.provider) : 'auto';
   if (text.replace(/\s/g, '').length < 1) return json(req, 400, { error: '읽을 글(text)이 없습니다.' });
 
-  const chunks = splitForTts(text, 170).slice(0, 6);
+  const chunks = splitForTts(text, 170).slice(0, 8);
   if (!chunks.length) return json(req, 400, { error: '읽을 글(text)이 없습니다.' });
   const started = Date.now();
   const parts: string[] = [];

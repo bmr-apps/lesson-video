@@ -41,6 +41,7 @@ let heroRaf = 0;
 let draftTimer = 0;
 let renderQueued = false;
 let saveTimer = 0;
+let voiceRefresh = 0;
 
 // ────────────────────────── 작은 도우미 ──────────────────────────
 const fmt = (sec) => {
@@ -152,6 +153,7 @@ function captureMeta() {
 function goStep(n) {
   if (n > 1 && !state.scenes.length) { toast('먼저 수업 자료로 영상 구성을 만들어 주세요.'); return; }
   state.step = n;
+  $('.hero').hidden = n !== 1;
   for (const i of [1, 2, 3]) {
     $(`#panel-${i}`).hidden = i !== n;
   }
@@ -688,6 +690,11 @@ function bind() {
     const b = e.target.closest('.avatar-card');
     if (!b) return;
     state.meta.avatar = b.dataset.avatar;
+    const av = AVATAR_BY_ID[state.meta.avatar];
+    if (av && av.pitch !== undefined) {
+      state.meta.tone = av.pitch;
+      $('#in-tone').value = String(av.pitch);
+    }
     $$('.avatar-card').forEach((x) => x.classList.toggle('on', x === b));
     if (bank) { bank.map.clear(); bank.fails.clear(); bank.serverDown = false; }
     updateVoiceState();
@@ -749,8 +756,14 @@ function bind() {
     else if (t.id === 'ed-points') s.keyPoints = t.value.split('\n').map((x) => x.trim()).filter(Boolean);
     else if (t.id === 'ed-script') {
       s.narration = t.value;
-      $('#ed-script-info').textContent = `${charsOf(s.narration)}자 · 약 ${estSec(s.narration)}초`;
+      const long = charsOf(s.narration) > 1000 ? ' · 음성은 1,000자까지' : '';
+      $('#ed-script-info').textContent = `${charsOf(s.narration)}자 · 약 ${estSec(s.narration)}초${long}`;
       invalidateAudio(s);
+      clearTimeout(voiceRefresh);
+      voiceRefresh = setTimeout(() => {
+        if (!bank || !state.scenes[state.selected]) return;
+        bank.fetchOne(state.scenes[state.selected], voiceId()).then(() => updateVoiceState());
+      }, 1200);
     } else if (t.id === 'ed-visual') s.visualNote = t.value;
     else return;
     touchScene();

@@ -276,8 +276,10 @@ function drawTitleSlide(ctx, scene, view) {
 function drawBullets(ctx, scene, view) {
   const top = headOf(ctx, scene, view);
   const items = scene.keyPoints.slice(0, 4);
-  const startY = Math.max(232, top + 18);
-  const step = Math.min(84, (586 - startY) / Math.max(1, items.length));
+  const y0 = Math.max(230, top + 16);
+  const avail = 580 - y0;
+  const step = Math.min(96, avail / Math.max(1, items.length));
+  const startY = y0 + Math.max(0, (avail - step * items.length) / 2);
   items.forEach((item, i) => {
     const start = 0.1 + i * 0.12;
     const a = easeOut(clamp01((view.p - start) / 0.07));
