@@ -168,11 +168,11 @@ export async function askHubTts(input: HubTtsInput): Promise<{ parts: string[]; 
     }
     return [];
   };
-  const parts = pick(body.parts ?? body.audio ?? body.audio_base64 ?? body.inline_data ?? body.data ?? body)
+  const parts = pick(body.audioBase64 ?? body.parts ?? body.audio ?? body.audio_base64 ?? body.inline_data ?? body.data ?? body)
     .map((s) => s.replace(/^data:[^,]*,/, ''))
     .filter((s) => s.length > 32);
   if (!parts.length) throw new Error('허브 음성 응답에 소리가 없습니다.');
-  const mime = String(body.mime ?? body.mime_type ?? (body.inline_data as Record<string, unknown>)?.mime_type ?? 'audio/mpeg');
+  const mime = String(body.mimeType ?? body.mime ?? body.mime_type ?? (body.inline_data as Record<string, unknown>)?.mime_type ?? 'audio/wav');
   return { parts, mime, model: String(body.model ?? input.model ?? ''), voice: String(body.voice ?? input.voice ?? '') };
 }
 
@@ -199,11 +199,11 @@ export async function askHubImage(input: HubImageInput): Promise<{ data_url: str
     }
     return [];
   };
-  const first = pick(body.image ?? body.images ?? body.parts ?? body.inline_data ?? body.data ?? body)[0] ?? '';
+  const first = pick(body.imageBase64 ?? body.image ?? body.images ?? body.parts ?? body.inline_data ?? body.data ?? body)[0] ?? '';
   if (!first) throw new Error('허브 그림 응답이 비어 있습니다.');
   if (first.startsWith('data:image/')) return { data_url: first, mime: first.slice(5, first.indexOf(';')), model: String(body.model ?? input.model ?? '') };
   if (/^https?:\/\//.test(first)) throw new Error('허브가 그림 주소만 돌려주어 이 앱에서는 쓸 수 없습니다.');
-  const mime = String(body.mime ?? body.mime_type ?? 'image/png');
+  const mime = String(body.mimeType ?? body.mime ?? body.mime_type ?? 'image/png');
   return { data_url: `data:${mime};base64,${first.replace(/^data:[^,]*,/, '')}`, mime, model: String(body.model ?? input.model ?? '') };
 }
 
