@@ -45,6 +45,7 @@ export function runTimeline(o) {
   const finish = () => {
     if (stopped) return;
     stopped = true;
+    clearInterval(timer);
     cancelAnimationFrame(raf);
     engine?.stopAll();
     onDone?.({ stopped: false });
@@ -53,13 +54,15 @@ export function runTimeline(o) {
   const frame = () => {
     if (stopped || shouldStop?.()) {
       stopped = true;
+      clearInterval(timer);
       cancelAnimationFrame(raf);
       engine?.stopAll();
       onDone?.({ stopped: true });
       return;
     }
     const now = performance.now();
-    const elapsed = (now - t0) / 1000 + startAt;
+    const rawElapsed = (now - t0) / 1000 + startAt;
+    const elapsed = Math.max(0, rawElapsed);
     if (elapsed >= total) {
       // 마지막 프레임을 남기고 종료
       const last = segs[segs.length - 1];
@@ -74,7 +77,7 @@ export function runTimeline(o) {
       return;
     }
     let i = segs.findIndex((s) => elapsed >= s.start && elapsed < s.start + s.dur);
-    if (i < 0) i = segs.length - 1;
+    if (i < 0) i = rawElapsed < 0 ? 0 : segs.length - 1;
     const seg = segs[i];
     const p = Math.min(1, Math.max(0, (elapsed - seg.start) / seg.dur));
     if (i !== idx) {
@@ -85,17 +88,21 @@ export function runTimeline(o) {
     const mouth = seg.audioDur > 0 && engine?.playing && talking ? engine.level() : (talking ? fallbackMouth(p, elapsed) : 0);
     drawFrame(ctx, {
       scene: seg.scene, index: i, total: segs.length, avatar, mood: seg.scene.avatarMood,
-      mouth, blink: blinkAt(elapsed + i * 0.6), t: elapsed, p, tScene: elapsed - seg.start,
+      mouth, blink: blinkAt(elapsed + i * 0.6), t: elapsed, p, tScene: Math.max(0, elapsed - seg.start),
       subtitleOn, subtitle: subtitleOn ? sentenceAt(seg.scene.narration, p) : '',
       overall: elapsed / total, metaLine, agenda,
     });
     onProgress?.(elapsed / total, i, elapsed);
-    raf = requestAnimationFrame(frame);
+    if (!o.useTimer) raf = requestAnimationFrame(frame);
   };
-  raf = requestAnimationFrame(frame);
+  let timer = 0;
+  frame();
+  if (o.useTimer) timer = setInterval(frame, 1000 / 30);
+  else raf = requestAnimationFrame(frame);
 
   return () => {
     stopped = true;
+    clearInterval(timer);
     cancelAnimationFrame(raf);
     engine?.stopAll();
   };
@@ -147,19 +154,22 @@ export async function recordVideo(o) {
   if (audioTrack && o.withAudio !== false) stream.addTrack(audioTrack);
   const mime = pickMime();
   const rec = new MediaRecorder(stream, mime
-    ? { mimeType: mime, videoBitsPerSecond: 3_500_000, audioBitsPerSecond: 128_000 }
-    : { videoBitsPerSecond: 3_500_000 });
+    ? { mimeType: mime, videoBitsPerSecond: 1_500_000, audioBitsPerSecond: 96_000 }
+    : { videoBitsPerSecond: 1_500_000 });
   const chunks = [];
   rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
   const stopped = new Promise((res) => { rec.onstop = () => res(); });
+  let wake = null;
+  try { wake = await navigator.wakeLock?.request?.('screen'); } catch { /* 무시 */ }
   rec.start(1000);
   // 녹화가 시작된 뒤에 오디오를 예약한다 (시작 부분이 잘리지 않게)
   try { await rest.beforeRun?.(); } catch { /* 오디오 없이 진행 */ }
   const result = await new Promise((resolve) => {
-    runTimeline({ ...rest, canvas, engine, onDone: resolve });
+    runTimeline({ ...rest, canvas, engine, useTimer: true, onDone: resolve });
   });
   try { rec.stop(); } catch { /* 이미 멈춤 */ }
   await stopped;
+  try { await wake?.release?.(); } catch { /* 무시 */ }
   for (const t of stream.getTracks()) { try { t.stop(); } catch { /* 무시 */ } }
   return { blob: new Blob(chunks, { type: (mime || 'video/webm').split(';')[0] }), mime: mime || 'video/webm', stopped: !!result?.stopped };
 }

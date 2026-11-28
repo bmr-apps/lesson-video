@@ -695,7 +695,7 @@ function drawSummary(ctx, scene, view) {
   const items = scene.keyPoints.slice(0, 3);
   const startY = 238;
   items.forEach((it, i) => {
-    const a = easeOut(clamp01((view.p - 0.06 - i * 0.1) / 0.07));
+    const a = i === 0 ? 1 : easeOut(clamp01((view.p - i * 0.1) / 0.08));
     if (a <= 0.01) return;
     ctx.save();
     ctx.globalAlpha *= a;
@@ -739,11 +739,11 @@ export function drawFrame(ctx, view) {
   ctx.restore();
 
   const scene = view.scene ?? {};
-  const enter = easeOut(clamp01((view.tScene ?? 2) / 0.45));
+  const enter = easeOut(clamp01((view.tScene ?? 2) / 0.35));
   const isTitle = scene.layout === 'title';
   ctx.save();
-  ctx.translate((1 - enter) * 18, 0);
-  ctx.globalAlpha = 0.15 + 0.85 * enter;
+  ctx.translate((1 - enter) * 14, 0);
+  ctx.globalAlpha = 0.65 + 0.35 * enter;
   if (isTitle) {
     drawTitleSlide(ctx, scene, view);
   } else {

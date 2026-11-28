@@ -605,6 +605,10 @@ async function makeVideo() {
   $('#rec-bar').style.width = '0%';
   $('#rec-status').textContent = hasAudio ? '영상을 만들고 있어요…' : '음성 없이 자막·효과음으로 만들고 있어요…';
   const startedAt = Date.now();
+  const stage = $('#stage');
+  const stageHome = stage?.parentNode;
+  const stageNext = stage?.nextSibling ?? null;
+  if (stage && $('#video-box')) { $('#video-box').textContent = ''; $('#video-box').append(stage); }
   try {
     const rec = await recordVideo({
       canvas: $('#stage'), segs, total, startAt: 0, engine: e,
@@ -628,7 +632,8 @@ async function makeVideo() {
     }
     if (state.rec?.url) URL.revokeObjectURL(state.rec.url);
     const url = URL.createObjectURL(blob);
-    const name = `${(state.meta.title || '수업영상').replace(/[\\/:*?"<>|]+/g, ' ').trim()}-수업영상.webm`;
+    const ext = String(blob.type).includes('mp4') ? 'mp4' : 'webm';
+    const name = `${(state.meta.title || '수업영상').replace(/[\\/:*?"<>|]+/g, ' ').trim()}-수업영상.${ext}`;
     state.rec = { url, blob, name };
     const box = $('#video-box');
     box.textContent = '';
@@ -647,6 +652,7 @@ async function makeVideo() {
     toast(err?.message || '영상을 만들지 못했습니다.', true, 6000);
     $('#rec-status').textContent = `실패: ${err?.message || err}`;
   } finally {
+    if (stage && stageHome) stageHome.insertBefore(stage, stageNext);
     $('#btn-record').disabled = false;
     $('#btn-cancel').hidden = true;
     e.setMonitor(true);
