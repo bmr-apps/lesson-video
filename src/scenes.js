@@ -163,7 +163,8 @@ export function buildLocalScenes({ title, subject, grade, durationMin = 3, style
   const scenes = [];
 
   // 표지
-  const intro = body[0] ? short(body[0], 90) : '';
+  const first = body[0] ?? '';
+  const intro = !first ? '' : (charsOf(first) > 90 ? `${short(first, 88)}…` : first);
   scenes.push(newScene({
     title: meta.title, badge: '오늘의 수업', layout: 'title',
     keyPoints: [],
@@ -239,7 +240,7 @@ export function buildLocalScenes({ title, subject, grade, durationMin = 3, style
     title: '오늘의 정리', badge: '요약', layout: 'summary',
     keyPoints: takeaways.length ? takeaways : [short(meta.title, 26)],
     visualNote: '체크 표시',
-    narration: `자, 그럼 오늘 얘기 정리해 볼게요. ${takeaways.join(', ')}. 이 세 가지만 기억하고 있어도 충분해요. 다음 시간에 또 만나요!`,
+    narration: `자, 그럼 오늘 얘기 정리해 볼게요. 방금 본 장면 제목만 다시 떠올려 볼까요? ${takeaways.join(' · ')}. 이 세 가지가 오늘의 핵심이에요. 다음 시간에 또 만나요!`,
     avatarMood: 'encourage', durationSec: 12,
     diagram: { type: 'callout', highlight: takeaways[0] || meta.title, items: takeaways.slice(1, 3).map((t) => ({ label: t })) },
   }));
