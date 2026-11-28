@@ -1,5 +1,5 @@
 // 재생·녹화 타임라인 — 미리보기와 영상 만들기가 같은 그리기 루프를 쓴다
-import { drawFrame, sentenceAt } from './render.js';
+import { drawFrame, sentenceAt, subtitleProgress } from './render.js';
 
 const LEAD = 0.35; // 첫 장면이 시작되기 전 여유(초) — 오디오 예약과 화면을 맞춘다
 
@@ -89,7 +89,7 @@ export function runTimeline(o) {
     drawFrame(ctx, {
       scene: seg.scene, index: i, total: segs.length, avatar, mood: seg.scene.avatarMood,
       mouth, blink: blinkAt(elapsed + i * 0.6), t: elapsed, p, tScene: Math.max(0, elapsed - seg.start),
-      subtitleOn, subtitle: subtitleOn ? sentenceAt(seg.scene.narration, p) : '',
+      subtitleOn, subtitle: subtitleOn ? sentenceAt(seg.scene.narration, subtitleProgress(seg, elapsed, p)) : '',
       overall: elapsed / total, metaLine, agenda,
     });
     onProgress?.(elapsed / total, i, elapsed);

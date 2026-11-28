@@ -7,7 +7,7 @@
 //
 // VideoEncoder/AudioEncoder 가 없는 브라우저에서는 player.js 의 recordVideo(MediaRecorder) 로 넘어간다.
 import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
-import { drawFrame, sentenceAt } from './render.js';
+import { drawFrame, sentenceAt, subtitleProgress } from './render.js';
 
 export const FPS = 24;
 export const MP4_W = 1280;
@@ -224,7 +224,7 @@ export async function renderMp4(o) {
       drawFrame(ctx, {
         scene: seg.scene, index: idx, total: segs.length, avatar,
         mood: seg.scene.avatarMood, mouth, blink: 0, t: elapsed, p, tScene: Math.max(0, elapsed - seg.start),
-        subtitleOn, subtitle: subtitleOn ? sentenceAt(seg.scene.narration, p) : '',
+        subtitleOn, subtitle: subtitleOn ? sentenceAt(seg.scene.narration, subtitleProgress(seg, elapsed, p)) : '',
         overall: elapsed / total, metaLine, agenda: agenda ?? segs.slice(1, 4).map((s) => s.scene.title),
       });
       const frame = new VideoFrame(canvas, {

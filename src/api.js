@@ -23,31 +23,48 @@ export async function generateScenes(payload) {
 }
 
 /**
- * 서버 음성 합성 — { ok, parts: [base64], provider, mime } 또는 { ok:false, fallback:'browser' }
- * 아바타(avatar)에 따라 허브 Gemini TTS 보이스·Edge 신경망 음성·구글 음성이 자동으로 정해집니다.
+ * 서버 음성 합성(허브 Gemini TTS) — 로그인한 사람만. 장면 대본 하나를 한 번에 보냅니다.
+ * 성공: { ok:true, parts:[base64], provider:'gemini-tts', mime }
+ * 실패: { ok:false, fallback:'browser', need_login?, cooldown_until?, error } — 화면은 브라우저 음성+자막으로 내려갑니다.
  */
-export async function synthSpeech(text, { avatar = 'teacher', provider = 'auto', mood = '', signal } = {}) {
-  const r = await fetch(`${FN_URL}/tts`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text, avatar, provider, mood }),
-    signal,
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) return { ok: false, fallback: 'browser', error: j.error || `음성 합성 실패 (${r.status})` };
-  return j;
+export async function synthSpeech(text, { avatar = 'teacher', mood = '', signal } = {}) {
+  try {
+    const r = await fetch(`${FN_URL}/tts`, {
+      method: 'POST',
+      headers: await headers(),
+      body: JSON.stringify({ text, avatar, mood }),
+      signal,
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j?.ok) {
+      return { ...j, ok: false, fallback: 'browser', need_login: j.need_login || r.status === 401, error: j.error || `음성 합성 실패 (${r.status})` };
+    }
+    return j;
+  } catch (e) {
+    if (e?.name === 'AbortError') throw e;
+    return { ok: false, fallback: 'browser', error: '서버 음성에 연결하지 못했어요.' };
+  }
 }
 
-/** 장면 삽화 (로그인 필요 · 허브가 미지원이면 { ok:false, skipped:true }) */
+/**
+ * 장면 삽화 (로그인 필요)
+ * 허브가 정말 모를 때(404·405)만 { unsupported:true } — 이때만 오래 기억해도 됩니다.
+ * 한도·일시 오류는 { retry:true } — 기억하지 않고 안내만 합니다.
+ */
 export async function illustrateScene({ prompt, title, visualNote }) {
-  const r = await fetch(`${FN_URL}/illustrate`, {
-    method: 'POST',
-    headers: await headers(),
-    body: JSON.stringify({ prompt, title, visualNote }),
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) return { ok: false, skipped: true, reason: j.error || `삽화를 만들지 못했습니다 (${r.status})` };
-  return j;
+  try {
+    const r = await fetch(`${FN_URL}/illustrate`, {
+      method: 'POST',
+      headers: await headers(),
+      body: JSON.stringify({ prompt, title, visualNote }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) return j;
+    const unsupported = r.status === 404 || r.status === 405;
+    return { ok: false, unsupported, retry: !unsupported, status: r.status, reason: j.reason || j.error || `삽화를 만들지 못했습니다 (${r.status})` };
+  } catch {
+    return { ok: false, retry: true, reason: '서버에 연결하지 못했어요.' };
+  }
 }
 
 /** 서버 상태 (음성·AI 사용 가능 여부) */

@@ -7,25 +7,25 @@ const BASE = import.meta.env.BASE_URL || './';
 export const AVATARS = [
   {
     id: 'teacher', name: '다정한 선생님', field: '국어·인문', desc: '차분하고 다정한 여선생님 목소리', tone: '보통', color: '#0abbee',
-    geminiVoice: 'Kore', edgeVoice: 'ko-KR-SunHiNeural', edgeRate: '-2%', pitch: 0,
+    geminiVoice: 'Kore', pitch: 0,
     direction: 'Warm, gentle Korean female teacher in her thirties talking to a high-school class. Friendly and encouraging, a smile in the voice, natural pauses, never a textbook monotone.',
     img: `${BASE}avatars/teacher.webp`, head: { x: 0.50, y: 0.30 }, headW: 0.34,
   },
   {
     id: 'mentor', name: '멘토 선생님', field: '과학·공학', desc: '차분하고 믿음직한 남선생님 목소리', tone: '낮게', color: '#7e65c1',
-    geminiVoice: 'Charon', edgeVoice: 'ko-KR-InJoonNeural', edgeRate: '+2%', pitch: -80,
+    geminiVoice: 'Charon', pitch: -80,
     direction: 'Confident, clear Korean male science teacher in his thirties. Smart and friendly, measured pace, crisp consonants, explains step by step like talking to a curious student.',
     img: `${BASE}avatars/mentor.webp`, head: { x: 0.50, y: 0.27 }, headW: 0.32,
   },
   {
     id: 'tutor', name: '청년 튜터', field: '전 과목', desc: '밝고 에너지 넘치는 청년 목소리', tone: '높게', color: '#02c245',
-    geminiVoice: 'Puck', edgeVoice: 'ko-KR-HyunsuMultilingualNeural', edgeRate: '+5%', pitch: 90,
+    geminiVoice: 'Puck', pitch: 90,
     direction: 'Bright, energetic Korean male tutor in his twenties. Upbeat and playful, quick warm laugh in the voice, lively rising intonation, like a friendly older brother explaining.',
     img: `${BASE}avatars/tutor.webp`, head: { x: 0.50, y: 0.27 }, headW: 0.32,
   },
   {
     id: 'prof', name: '시니어 멘토', field: '인문·진로', desc: '차분하고 신뢰감 있는 시니어 목소리', tone: '보통', color: '#ff614a',
-    geminiVoice: 'Autonoe', edgeVoice: 'ko-KR-SeoHyeonNeural', edgeRate: '-4%', pitch: -60,
+    geminiVoice: 'Autonoe', pitch: -60,
     direction: 'Calm, seasoned Korean female professor in her sixties. Warm authority and unhurried pacing, thoughtful pauses, speaks from long experience.',
     img: `${BASE}avatars/prof.webp`, head: { x: 0.50, y: 0.28 }, headW: 0.33,
   },

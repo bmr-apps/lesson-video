@@ -1,6 +1,7 @@
 // 슬라이드 렌더러 — 1280×720 캔버스에 BMR APPS 스타일 슬라이드·도해·강사·자막을 그립니다.
 // 미리보기·실시간 녹화·고속 MP4 렌더가 모두 같은 drawFrame() 을 쓰므로 화면과 결과물이 같습니다.
 import { drawPresenter, avatarOf } from './avatar.js';
+import { splitSentences } from './text.js';
 
 export const W = 1280;
 export const H = 720;
@@ -97,8 +98,7 @@ function chip(ctx, label, x, y, o = {}) {
 
 /** 내레이션을 문장으로 나눠 진행률에 맞는 자막 한 줄을 고른다 */
 export function sentencesOf(text) {
-  return String(text ?? '').replace(/\s+/g, ' ').trim()
-    .split(/(?<=[.!?。！？])\s+/).map((s) => s.trim()).filter(Boolean);
+  return splitSentences(text);
 }
 /**
  * 장면 안 등장 진행률 — 장면이 시작되는 순간(tScene<0.6)에도 내용이 흐려 보이지 않게
@@ -108,6 +108,17 @@ function reveal(view, start, dur = 0.09) {
   const a = easeOut(clamp01((view.p - start) / dur));
   const floor = (view.tScene ?? 9) < 0.6 ? 0.86 : 0;
   return Math.max(a, floor);
+}
+
+/**
+ * 자막 진행률 — 음성 길이를 아는 장면은 '실제 음성 시간' 기준(문장 길이에 비례),
+ * 모르는 장면(브라우저 음성·무음)은 장면 길이 기준으로 진행한다.
+ * seg: { start, dur, audioDur } · elapsed: 타임라인 시각 · p: 장면 진행률(0~1)
+ */
+export function subtitleProgress(seg, elapsed, p) {
+  const a = Number(seg?.audioDur) || 0;
+  if (a > 0) return clamp01((elapsed - seg.start - 0.05) / a);
+  return p;
 }
 
 export function sentenceAt(text, p) {

@@ -1,4 +1,9 @@
 // 장면 데이터 — 만들기·정규화·간이 구성(로그인 없이 체험)·샘플 자료
+import { splitSentences } from './text.js';
+/** 장면 하나의 길이 범위(초) — 편집기·서버 함수와 같은 값 */
+export const SCENE_MIN_SEC = 4;
+export const SCENE_MAX_SEC = 60;
+
 export const DURATIONS = [
   { min: 1, label: '1분', desc: '짧게 소개' },
   { min: 3, label: '3분', desc: '한 차시 핵심' },
@@ -86,7 +91,7 @@ export function newScene(p = {}) {
     visualNote: p.visualNote || '',
     narration: p.narration || '',
     avatarMood: MOOD_OPTIONS.some((m) => m.id === p.avatarMood) ? p.avatarMood : 'explain',
-    durationSec: Math.min(40, Math.max(5, Number(p.durationSec) || 12)),
+    durationSec: Math.min(SCENE_MAX_SEC, Math.max(SCENE_MIN_SEC, Number(p.durationSec) || 12)),
     diagram: cleanDiagram(p.diagram),
     image: typeof p.image === 'string' && p.image.startsWith('data:image/') ? p.image : '',
   };
@@ -94,13 +99,12 @@ export function newScene(p = {}) {
 
 export const charsOf = (s) => String(s ?? '').replace(/\s/g, '').length;
 /** 한국어 1초에 약 4.6자로 읽는 것으로 본 길이(초) */
-export const estSec = (text) => Math.max(6, Math.min(40, Math.round(charsOf(text) / 4.6)));
+export const estSec = (text) => Math.max(SCENE_MIN_SEC, Math.min(SCENE_MAX_SEC, Math.round(charsOf(text) / 4.6)));
 
 export function totalSec(scenes) { return scenes.reduce((n, s) => n + (Number(s.durationSec) || 0), 0); }
 
 export function sentences(text) {
-  return String(text ?? '').replace(/\r/g, '').replace(/[ \t]+/g, ' ')
-    .split(/(?<=[.!?。！？])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
+  return splitSentences(text);
 }
 
 const short = (s, n = 30) => {
@@ -255,7 +259,7 @@ export function fitToDuration(scenes, durationMin) {
   if (!sum) return scenes;
   if (Math.abs(sum - target) / target <= 0.12) return scenes;
   const k = target / sum;
-  for (const s of scenes) s.durationSec = Math.max(5, Math.min(40, Math.round(s.durationSec * k)));
+  for (const s of scenes) s.durationSec = Math.max(SCENE_MIN_SEC, Math.min(SCENE_MAX_SEC, Math.round(s.durationSec * k)));
   return scenes;
 }
 

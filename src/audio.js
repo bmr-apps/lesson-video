@@ -1,4 +1,5 @@
-// 음성 — 서버 TTS(허브 Gemini / Edge 신경망 / 구글) 받아 디코딩하고, 미리보기·녹화에 쓰는 오디오 엔진
+// 음성 — 서버 TTS(허브 Gemini)를 받아 디코딩하고, 미리보기·녹화에 쓰는 오디오 엔진
+// 서버 음성이 없을 때(손님·한도·오류)는 화면이 브라우저 음성(Web Speech)+자막으로 내려갑니다.
 import { synthSpeech } from './api.js';
 
 const toBytes = (b64) => {
@@ -10,8 +11,6 @@ const toBytes = (b64) => {
 
 export const ENGINE_LABEL = {
   'gemini-tts': 'Gemini TTS',
-  'edge-tts': 'Edge 신경망 음성',
-  'google-tts': '구글 번역 음성',
 };
 export const engineLabel = (p) => ENGINE_LABEL[p] ?? '';
 
@@ -108,20 +107,42 @@ export class AudioEngine {
   close() { this.stopAll(); try { this.ctx.close(); } catch { /* 무시 */ } }
 }
 
-/** 장면별 음성을 받아 두는 곳 */
+/** 서버 음성이 막혔을 때 다시 두드리기까지 쉬는 시간(서버가 알려 주는 시각을 넘지 않게 자른다) */
+const MAX_PAUSE_MS = 10 * 60_000;
+/** 디코딩한 음성을 기억해 두는 최대 장면 수 (같은 글·강사·표정은 다시 받지 않는다) */
+const CACHE_MAX = 60;
+
+/** 장면별 음성을 받아 두는 곳 — 같은 글·강사·표정이면 다시 요청하지 않는다 */
 export class VoiceBank {
   constructor(engine) {
     this.engine = engine;
-    this.map = new Map();
+    this.map = new Map();         // 키 → { parts, provider, ... }  (최근 사용 순서 = 캐시)
     this.fails = new Set();
     this.serverDown = false;
-    this.providers = new Map();   // 아바타 → 마지막으로 받은 음성 엔진
+    this.guest = true;            // 손님은 서버 음성을 쓰지 않는다 (setUser 로 바꾼다)
+    this.pauseUntil = 0;          // 이 시각까지는 서버 음성을 부르지 않는다
+    this.lastError = '';
   }
 
-  key(scene, avatar) { return `${avatar}|${scene.narration}`; }
+  /** 로그인 상태가 바뀌면 불러 준다 */
+  setUser(loggedIn) {
+    const g = !loggedIn;
+    if (g !== this.guest) { this.guest = g; this.reset(); }
+  }
+
+  /** 실패 기록만 지운다 (이미 받은 음성은 캐시로 남는다) */
+  reset() { this.fails.clear(); this.serverDown = false; this.pauseUntil = 0; this.lastError = ''; }
+
+  canUseServer() { return !this.guest && Date.now() >= this.pauseUntil; }
+  /** 서버 음성을 못 쓰는 이유: 'guest' | 'paused' | '' */
+  blockReason() { return this.guest ? 'guest' : (Date.now() < this.pauseUntil ? 'paused' : ''); }
+
+  key(scene, avatar) { return `${avatar}|${scene.avatarMood ?? ''}|${scene.narration}`; }
 
   get(scene, avatar) {
-    const hit = this.map.get(this.key(scene, avatar));
+    const k = this.key(scene, avatar);
+    const hit = this.map.get(k);
+    if (hit) { this.map.delete(k); this.map.set(k, hit); }   // 최근 사용 순서로
     return hit ?? null;
   }
 
@@ -136,34 +157,41 @@ export class VoiceBank {
     return this.get(scene, avatar)?.provider ?? '';
   }
 
-  /** 지금 음성들이 어떤 엔진으로 만들어졌는지 */
-  engineName() {
-    const counts = new Map();
-    for (const v of this.map.values()) {
-      if (!v?.provider) continue;
-      counts.set(v.provider, (counts.get(v.provider) ?? 0) + 1);
+  /** 현재 장면들의 음성 엔진별 개수 — { 'gemini-tts': 5 } (음성이 없는 장면은 세지 않는다) */
+  engineCounts(scenes, avatar) {
+    const out = new Map();
+    for (const s of scenes) {
+      const p = this.map.get(this.key(s, avatar))?.provider;
+      if (p) out.set(p, (out.get(p) ?? 0) + 1);
     }
-    let best = ''; let n = 0;
-    for (const [p, c] of counts) if (c > n) { best = p; n = c; }
-    return best;
+    return out;
   }
 
   async fetchOne(scene, avatar) {
     const k = this.key(scene, avatar);
     const text = String(scene.narration ?? '').trim();
     if (!text) { this.fails.add(k); return null; }
+    if (this.map.has(k)) return this.get(scene, avatar);
+    if (!this.canUseServer()) { this.fails.add(k); return null; }
     try {
       const j = await synthSpeech(text, { avatar, mood: scene.avatarMood ?? '' });
-      if (!j?.ok || !Array.isArray(j.parts) || !j.parts.length) { this.fails.add(k); return null; }
+      if (!j?.ok || !Array.isArray(j.parts) || !j.parts.length) {
+        this.lastError = j?.error ?? '';
+        if (j?.need_login) this.guest = true;
+        const until = Number(j?.cooldown_until) || 0;
+        if (until > Date.now()) this.pauseUntil = Math.min(until, Date.now() + MAX_PAUSE_MS);
+        this.fails.add(k);
+        return null;
+      }
       const parts = [];
       for (const b64 of j.parts) {
         const bytes = toBytes(b64);
         const buffer = await this.engine.ctx.decodeAudioData(bytes.buffer.slice(0));
         parts.push(buffer);
       }
-      const item = { parts, provider: j.provider ?? '', mime: j.mime ?? 'audio/mpeg', voice: j.voice ?? '' };
+      const item = { parts, provider: j.provider ?? 'gemini-tts', mime: j.mime ?? 'audio/wav', voice: j.voice ?? '' };
       this.map.set(k, item);
-      this.providers.set(avatar, item.provider);
+      while (this.map.size > CACHE_MAX) this.map.delete(this.map.keys().next().value);
       this.fails.delete(k);
       return item;
     } catch {
@@ -172,14 +200,35 @@ export class VoiceBank {
     }
   }
 
-  async prepare(scenes, avatar, { onProgress, shouldStop } = {}) {
+  /**
+   * 아직 없는 장면의 음성을 받는다. retry 가 true 면 앞서 실패한 장면도 (서버를 쓸 수 있을 때) 다시 시도한다.
+   * 서버를 못 쓰는 상태(손님·한도 대기)면 요청하지 않고 곧바로 '음성 없음'으로 표시한다.
+   */
+  async prepare(scenes, avatar, { onProgress, shouldStop, retry = false } = {}) {
+    if (retry && this.canUseServer()) {
+      for (const s of scenes) this.fails.delete(this.key(s, avatar));
+      this.serverDown = false;
+    }
     const todo = scenes.filter((s) => this.status(s, avatar) === 'idle');
     let done = 0; let failed = 0;
     onProgress?.(0, todo.length);
+    if (!this.canUseServer()) {
+      for (const s of todo) this.fails.add(this.key(s, avatar));
+      this.serverDown = true;
+      onProgress?.(todo.length, todo.length);
+      return { total: todo.length, failed: todo.length };
+    }
     const queue = [...todo];
     const worker = async () => {
       while (queue.length) {
         if (shouldStop?.()) return;
+        if (!this.canUseServer()) {
+          // 한도·권한 때문에 서버가 쉬는 중 — 남은 장면은 요청하지 않고 음성 없음으로 둔다
+          while (queue.length) { this.fails.add(this.key(queue.shift(), avatar)); failed++; done++; }
+          this.serverDown = true;
+          onProgress?.(done, todo.length);
+          return;
+        }
         if (this.serverDown && failed >= 2) return;
         const s = queue.shift();
         const res = await this.fetchOne(s, avatar);

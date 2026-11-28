@@ -8,7 +8,7 @@ import { AVATARS, AVATAR_BY_ID, avatarOf, loadAvatarImages } from './avatar.js';
 import { drawFrame, sentenceAt, onSceneImageReady } from './render.js';
 import {
   DURATIONS, STYLES, LAYOUT_OPTIONS, MOOD_OPTIONS, DIAGRAM_OPTIONS, SAMPLE, SAMPLE_SCENES,
-  buildLocalScenes, charsOf, estSec, newScene, totalSec,
+  SCENE_MIN_SEC, SCENE_MAX_SEC, buildLocalScenes, charsOf, estSec, newScene, totalSec,
 } from './scenes.js';
 import { AudioEngine, VoiceBank, engineLabel } from './audio.js';
 import { buildSegments, recordVideo, runTimeline, scheduleAudio } from './player.js';
@@ -74,6 +74,7 @@ function ensureEngine() {
   if (!engine) {
     engine = new AudioEngine();
     bank = new VoiceBank(engine);
+    bank.setUser(!!state.user);
   }
   return engine;
 }
@@ -344,42 +345,52 @@ function updateVoiceState() {
   if (!state.scenes.length) return;
   const el = $('#voice-state');
   if (!bank) { el.textContent = '음성 준비 전'; el.className = 'voice-state'; return; }
+  const av = avatarId();
   const statuses = state.scenes.map((s) => {
-    const st = bank.status(s, avatarId());
+    const st = bank.status(s, av);
     return st === 'idle' && bank.serverDown ? 'failed' : st;
   });
   const ready = statuses.filter((x) => x === 'ready').length;
   const failed = statuses.filter((x) => x === 'failed').length;
+  const why = bank.blockReason();
   if (ready + failed < state.scenes.length) {
     el.textContent = `음성 준비 중 ${ready}/${state.scenes.length}…`;
     el.className = 'voice-state';
   } else if (ready === 0) {
-    el.textContent = '음성 없이 만듭니다 (자막+효과음)';
+    el.textContent = why === 'guest'
+      ? '손님 · 브라우저 음성으로 미리 들어요 (영상은 자막+효과음 · 로그인하면 Gemini 음성)'
+      : why === 'paused'
+        ? '서버 음성이 잠시 쉬는 중 · 브라우저 음성+자막으로 대신해요'
+        : '서버 음성을 받지 못했어요 · 브라우저 음성+자막으로 대신해요';
     el.className = 'voice-state warn';
   } else if (failed) {
-    el.textContent = `음성 ${ready}개 준비 · ${failed}개는 자막으로`;
+    el.textContent = `${voiceEngineName()} ${ready}개 · 나머지 ${failed}개는 브라우저 음성(미리듣기)+자막`;
     el.className = 'voice-state ok';
   } else {
-    const eng = engineLabel(bank.engineName());
-    el.textContent = `음성 준비 완료 · ${ready}/${state.scenes.length}${eng ? ` · ${eng}` : ''}`;
+    el.textContent = `음성 준비 완료 · ${ready}/${state.scenes.length} · ${voiceEngineName()}`;
     el.className = 'voice-state ok';
   }
   renderSceneList();
   if (state.step === 3) updateSummary();
 }
 
-/** 지금 음성 엔진 이름 (화면 표시용) */
+/** 지금 쓰는 음성 엔진 이름 (화면 표시용) — 섞여 있으면 '엔진 N개 · 엔진 M개' */
 function voiceEngineName() {
-  const eng = bank ? engineLabel(bank.engineName()) : '';
-  return eng || '확인 중';
+  if (!bank) return '확인 중';
+  const counts = bank.engineCounts(state.scenes, avatarId());
+  if (!counts.size) return '확인 중';
+  const parts = [...counts].map(([p, n]) => `${engineLabel(p) || p}${counts.size > 1 ? ` ${n}개` : ''}`);
+  return parts.join(' · ');
 }
 
-async function ensureVoices() {
+async function ensureVoices({ retry = false } = {}) {
   if (!state.scenes.length) return;
   const e = ensureEngine();
   await e.resume();
-  $('#voice-state').textContent = '음성 준비 중…';
+  bank.setUser(!!state.user);
+  if (bank.canUseServer()) $('#voice-state').textContent = '음성 준비 중…';
   await bank.prepare(state.scenes, avatarId(), {
+    retry,
     onProgress: () => updateVoiceState(),
     shouldStop: () => state.step !== 2 && state.step !== 3,
   });
@@ -401,6 +412,8 @@ function speakFallback(scene, signal) {
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(scene.narration);
     u.lang = 'ko-KR';
+    const ko = speechSynthesis.getVoices?.().find((v) => /^ko/i.test(v.lang));
+    if (ko) u.voice = ko;
     u.rate = Math.min(2, Math.max(0.5, rateOf()));
     speechSynthesis.speak(u);
   } catch { /* 지원하지 않는 브라우저 */ }
@@ -412,6 +425,10 @@ async function playPreview() {
   const e = ensureEngine();
   await e.resume();
   e.setMonitor(true);
+  bank.setUser(!!state.user);
+  // 고친 장면처럼 아직 음성이 없는 곳이 있으면 (로그인 상태에서만) 먼저 받는다 — 손님은 브라우저 음성
+  if (bank.canUseServer() && state.scenes.some((s) => bank.status(s, avatarId()) === 'idle')) await ensureVoices();
+  if (state.playing) return;
   const { segs, total } = buildSegments(state.scenes, { bank, avatar: avatarId(), rate: rateOf() });
   const from = state.selected;
   const startAt = segs[from].start;
@@ -452,7 +469,7 @@ function setScenes(scenes, { keepSelection = false } = {}) {
   state.scenes = scenes.map((s) => newScene(s));
   if (!keepSelection) state.selected = 0;
   state.selected = Math.min(state.selected, state.scenes.length - 1);
-  if (bank) { bank.map.clear(); bank.fails.clear(); bank.serverDown = false; }
+  if (bank) bank.reset();
   renderSceneList(); syncEditor(); scheduleRender(); updateSummary(); scheduleDraft();
 }
 
@@ -495,9 +512,13 @@ function shrinkImage(dataUrl, W = 560, H = 400) {
  * 핵심 장면에 수업 삽화를 붙인다 (로그인 + 옵션 켜짐).
  * 허브가 아직 그림 생성을 지원하지 않으면 한 번만 알리고 조용히 생략한다.
  */
+// '허브가 그림 생성을 아직 모른다(404·405)'만 24시간 기억한다. (키에 버전을 붙여, 예전 로직이 남긴 표시는 무시)
+const ILLUST_FLAG = 'illustUnsupportedUntil.v2';
+
 async function addIllustrations(scenes) {
   if (!state.user || !state.meta.illustration || !scenes?.length) return;
-  const skipUntil = Number(local.get('illustUnsupportedUntil', 0)) || 0;
+  local.remove('illustUnsupportedUntil');   // 예전 로직이 일시 오류에도 24시간 꺼 두던 표시를 지운다
+  const skipUntil = Number(local.get(ILLUST_FLAG, 0)) || 0;
   if (skipUntil > Date.now()) return;
   const picks = [scenes[0], ...scenes.slice(1).filter((s) => s.layout !== 'quiz' && s.layout !== 'summary').slice(0, 2)]
     .filter(Boolean).slice(0, 3);
@@ -510,9 +531,12 @@ async function addIllustrations(scenes) {
       prompt: `Classroom slide illustration for a lesson titled "${sc.title}". ${sc.visualNote || ''}`.trim(),
     });
     if (!j?.ok) {
-      if (j?.skipped) {
-        local.set('illustUnsupportedUntil', Date.now() + 24 * 60 * 60 * 1000);
+      if (j?.unsupported) {
+        local.set(ILLUST_FLAG, Date.now() + 24 * 60 * 60 * 1000);
         toast(`AI 삽화는 지금 허브에서 쓸 수 없어 생략했어요. (${j.reason || '미지원'})`, false, 5200);
+      } else {
+        // 한도·일시 오류 — 기억하지 않는다. 잠시 뒤 [✨ AI로 다시]로 다시 시도하면 된다
+        toast(`삽화를 ${done ? '일부만' : '아직'} 넣지 못했어요. ${j?.reason || ''} 잠시 뒤 [✨ AI로 다시]로 다시 시도해 보세요.`.trim(), true, 6500);
       }
       break;
     }
@@ -590,13 +614,21 @@ async function makeVideo() {
   if (state.playing) stopPreview();
   const e = ensureEngine();
   await e.resume();
-  if (!bank || state.scenes.some((s) => bank.status(s, avatarId()) === 'idle')) {
+  bank.setUser(!!state.user);
+  // 아직 없거나, 앞서 실패했어도 서버를 다시 쓸 수 있으면 한 번 더 시도한다
+  if (state.scenes.some((s) => { const st = bank.status(s, avatarId()); return st === 'idle' || (st === 'failed' && bank.canUseServer()); })) {
     $('#rec-status').textContent = '음성을 준비하고 있어요…';
     $('#rec-progress').hidden = false;
-    await ensureVoices();
+    await ensureVoices({ retry: true });
   }
   const { segs, total } = buildSegments(state.scenes, { bank, avatar: avatarId(), rate: rateOf() });
   const hasAudio = segs.some((s) => s.audioDur > 0);
+  // 서버 음성이 없는 장면은 영상에 자막+알림음만 들어간다 (브라우저 음성은 영상 파일에 담을 수 없다) — 미리 분명히 알린다
+  const noVoice = segs.filter((s) => !(s.audioDur > 0)).length;
+  const why = bank.blockReason();
+  const voiceNote = noVoice === 0 ? ''
+    : `${noVoice === segs.length ? '모든' : `${noVoice}개`} 장면은 서버 음성이 없어 자막+알림음으로 만들어요. (브라우저 음성은 영상 파일에 담을 수 없어요${why === 'guest' ? ' · 로그인하면 Gemini 음성이 들어가요' : why === 'paused' ? ' · 서버 음성이 잠시 쉬는 중이라 조금 뒤 다시 만들면 들어갈 수 있어요' : ''})`;
+  if (voiceNote) toast(voiceNote, false, 7000);
   const fast = fastMp4Available();
   e.setMonitor(false);
   state.cancel = false;
@@ -608,6 +640,7 @@ async function makeVideo() {
   $('#rec-status').textContent = fast
     ? '고속 MP4로 만들고 있어요… (기다리지 않고 바로 인코딩합니다)'
     : (hasAudio ? '영상을 만들고 있어요…' : '음성 없이 자막·효과음으로 만들고 있어요…');
+  if (voiceNote) $('#rec-status').textContent += ` ${voiceNote}`;
   const startedAt = Date.now();
   const stage = $('#stage');
   const stageHome = stage?.parentNode;
@@ -633,7 +666,7 @@ async function makeVideo() {
       blob = res.blob;
       ms = res.ms;
       quiet = !res.audioCodec;
-      if (quiet) toast('이 브라우저는 음성 인코더가 없어 무음 MP4로 만들었어요. (자막으로 확인)', false, 5200);
+      if (quiet && hasAudio) toast('이 브라우저는 음성 인코더가 없어 무음 MP4로 만들었어요. (자막으로 확인)', false, 5200);
     } else {
       const rec = await recordVideo({
         canvas: $('#stage'), segs, total, startAt: 0, engine: e,
@@ -674,9 +707,9 @@ async function makeVideo() {
     $('#result-tag').hidden = false;
     $('#result-tag').textContent = isMp4 ? (quiet ? 'MP4 · 무음' : 'MP4') : 'WebM';
     const speed = total > 0 ? (total / Math.max(0.5, ms / 1000)).toFixed(1) : '-';
-    $('#result-info').textContent = `${(blob.size / 1048576).toFixed(1)}MB · 길이 ${fmt(total)} · 만드는 데 ${(ms / 1000).toFixed(1)}초 (${speed}배 빠름)`;
+    $('#result-info').textContent = `${(blob.size / 1048576).toFixed(1)}MB · 길이 ${fmt(total)} · 만드는 데 ${(ms / 1000).toFixed(1)}초 (${speed}배 빠름)${voiceNote ? ` · ${voiceNote}` : ''}`;
     $('#rec-bar').classList.add('full');
-    $('#rec-status').textContent = isMp4 ? '완성! .mp4 파일이에요. 아래에서 재생하거나 내려받으세요.' : '완성! 아래에서 재생하거나 내려받으세요.';
+    $('#rec-status').textContent = (isMp4 ? '완성! .mp4 파일이에요. 아래에서 재생하거나 내려받으세요.' : '완성! 아래에서 재생하거나 내려받으세요.') + (voiceNote ? ` (${noVoice === segs.length ? '음성 없음' : `${noVoice}개 장면 음성 없음`} · 자막+알림음)` : '');
     toast(isMp4 ? `수업 영상(.mp4)이 ${(ms / 1000).toFixed(1)}초 만에 완성됐어요! 🎬` : '수업 영상이 완성됐어요! 🎬', false, 5000);
   } catch (err) {
     toast(err?.message || '영상을 만들지 못했습니다.', true, 6000);
@@ -779,7 +812,7 @@ async function doLoad() {
     if (!state.scenes.length) { toast('이 프로젝트에는 장면이 없어요.', true); return; }
     state.selected = 0;
     state.projectId = row.id;
-    if (bank) { bank.map.clear(); bank.fails.clear(); bank.serverDown = false; }
+    if (bank) bank.reset();
     syncMetaInputs();
     toast(`'${row.title}' 프로젝트를 불러왔어요.`);
     goStep(2);
@@ -828,6 +861,9 @@ async function importFile(file) {
 function updateUserUI() {
   const u = state.user;
   $('#who').textContent = u?.email ? u.email : '손님';
+  $('#who').title = u?.email ?? '';
+  bank?.setUser(!!u);
+  if (bank) updateVoiceState();
   $('#btn-login').hidden = !!u;
   $('#btn-logout').hidden = !u;
   const illust = $('#chk-illust');
@@ -875,7 +911,7 @@ function bind() {
       $('#in-tone').value = String(av.pitch);
     }
     $$('.avatar-card').forEach((x) => x.classList.toggle('on', x === b));
-    if (bank) { bank.map.clear(); bank.fails.clear(); bank.serverDown = false; }
+    if (bank) bank.reset();
     updateVoiceState();
     if (state.step === 2) ensureVoices();
     scheduleRender();
@@ -936,18 +972,18 @@ function bind() {
     const t = e.target;
     if (t.id === 'ed-title') s.title = t.value;
     else if (t.id === 'ed-badge') s.badge = t.value;
-    else if (t.id === 'ed-dur') s.durationSec = Math.min(60, Math.max(4, Number(t.value) || 8));
+    else if (t.id === 'ed-dur') s.durationSec = Math.min(SCENE_MAX_SEC, Math.max(SCENE_MIN_SEC, Number(t.value) || 8));
     else if (t.id === 'ed-points') s.keyPoints = t.value.split('\n').map((x) => x.trim()).filter(Boolean);
     else if (t.id === 'ed-script') {
       s.narration = t.value;
-      const long = charsOf(s.narration) > 1000 ? ' · 음성은 1,000자까지' : '';
+      const long = charsOf(s.narration) > 8000 ? ' · 음성은 8,000자까지' : '';
       $('#ed-script-info').textContent = `${charsOf(s.narration)}자 · 약 ${estSec(s.narration)}초${long}`;
       invalidateAudio(s);
       clearTimeout(voiceRefresh);
       voiceRefresh = setTimeout(() => {
         if (!bank || !state.scenes[state.selected]) return;
         bank.fetchOne(state.scenes[state.selected], avatarId()).then(() => updateVoiceState());
-      }, 1200);
+      }, 3500);
     } else if (t.id === 'ed-visual') s.visualNote = t.value;
     else if (t.id.startsWith('ed-dia-')) {
       const d = ensureDiagram(s);
@@ -965,7 +1001,7 @@ function bind() {
     if (!s) return;
     if (e.target.id === 'ed-layout') s.layout = e.target.value;
     else if (e.target.id === 'ed-mood') s.avatarMood = e.target.value;
-    else if (e.target.id === 'ed-dur') s.durationSec = Math.min(60, Math.max(4, Number(e.target.value) || 8));
+    else if (e.target.id === 'ed-dur') s.durationSec = Math.min(SCENE_MAX_SEC, Math.max(SCENE_MIN_SEC, Number(e.target.value) || 8));
     else if (e.target.id === 'ed-dia-type') {
       const d = ensureDiagram(s);
       d.type = e.target.value;

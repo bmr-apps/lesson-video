@@ -243,8 +243,12 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; }
   .page { padding: 14px 12px 32px; }
   .top { padding: 8px 12px; }
   .brand-name small { display: none; }
+  .brand-name b { font-size: 16px; }
   .logo { width: 38px; height: 38px; }
-  .who { display: none; }
+  /* 좁은 화면에서도 로그인 상태(손님/이메일)는 작게 보인다 */
+  .top-right { gap: 6px; min-width: 0; }
+  .top-right .btn.small { padding: 5px 8px; }
+  .who { display: inline-block; max-width: 84px; font-size: 11px; }
   .hero-copy { padding: 18px; }
   .hero-copy p { font-size: 14px; }
   .hero-art { max-height: 220px; }
@@ -259,4 +263,8 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; }
   .player-bar { gap: 6px; }
   .voice-state { width: 100%; margin-left: 0; }
   .foot { flex-direction: column; }
+}
+@media (max-width: 400px) {
+  .brand-name { display: none; }
+  .who { max-width: 96px; }
 }
