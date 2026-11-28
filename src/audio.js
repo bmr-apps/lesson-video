@@ -153,7 +153,7 @@ export class VoiceBank {
     const text = String(scene.narration ?? '').trim();
     if (!text) { this.fails.add(k); return null; }
     try {
-      const j = await synthSpeech(text, { avatar });
+      const j = await synthSpeech(text, { avatar, mood: scene.avatarMood ?? '' });
       if (!j?.ok || !Array.isArray(j.parts) || !j.parts.length) { this.fails.add(k); return null; }
       const parts = [];
       for (const b64 of j.parts) {

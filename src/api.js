@@ -26,11 +26,11 @@ export async function generateScenes(payload) {
  * 서버 음성 합성 — { ok, parts: [base64], provider, mime } 또는 { ok:false, fallback:'browser' }
  * 아바타(avatar)에 따라 허브 Gemini TTS 보이스·Edge 신경망 음성·구글 음성이 자동으로 정해집니다.
  */
-export async function synthSpeech(text, { avatar = 'teacher', provider = 'auto', signal } = {}) {
+export async function synthSpeech(text, { avatar = 'teacher', provider = 'auto', mood = '', signal } = {}) {
   const r = await fetch(`${FN_URL}/tts`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text, avatar, provider }),
+    body: JSON.stringify({ text, avatar, provider, mood }),
     signal,
   });
   const j = await r.json().catch(() => ({}));
