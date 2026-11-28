@@ -28,6 +28,51 @@ export const MOOD_OPTIONS = [
   { id: 'encourage', label: '격려하며' },
 ];
 
+export const DIAGRAM_OPTIONS = [
+  { id: 'flow', label: '단계 흐름도' },
+  { id: 'compare', label: '비교표' },
+  { id: 'quiz', label: '퀴즈 카드' },
+  { id: 'callout', label: '한 문장 강조' },
+  { id: 'cards', label: '핵심 카드' },
+];
+const DIAGRAM_TYPES = DIAGRAM_OPTIONS.map((d) => d.id);
+const LIM = { label: 40, value: 60, note: 70, points: 50 };
+const txt = (v, n) => String(typeof v === 'string' ? v : (v ?? '')).replace(/\s+/g, ' ').trim().slice(0, n);
+
+/** 도해 데이터를 화면이 그릴 수 있는 모양으로 다듬는다 */
+export function cleanDiagram(d) {
+  if (!d || typeof d !== 'object') return null;
+  const type = DIAGRAM_TYPES.includes(d.type) ? d.type : null;
+  if (!type) return null;
+  const items = (Array.isArray(d.items) ? d.items : [])
+    .slice(0, 4)
+    .map((it) => {
+      if (typeof it === 'string') return { label: txt(it, LIM.label) };
+      if (!it || typeof it !== 'object') return null;
+      const points = Array.isArray(it.points) ? it.points.map((p) => txt(p, LIM.points)).filter(Boolean).slice(0, 3) : [];
+      return {
+        label: txt(it.label, LIM.label),
+        value: txt(it.value, LIM.value),
+        note: txt(it.note, LIM.note),
+        ...(points.length ? { points } : {}),
+      };
+    })
+    .filter((it) => it && (it.label || it.value));
+  const options = (Array.isArray(d.options) ? d.options : []).map((o) => txt(o, LIM.value)).filter(Boolean).slice(0, 3);
+  const out = {
+    type,
+    title: txt(d.title, 40),
+    highlight: txt(d.highlight, 90),
+    question: txt(d.question, 90),
+    options,
+    answer: txt(d.answer, 8),
+    explanation: txt(d.explanation, 120),
+    items,
+  };
+  if (!items.length && !out.highlight && !out.question) return null;
+  return out;
+}
+
 let seq = 0;
 export const newId = () => `s${Date.now().toString(36)}${(seq++).toString(36)}`;
 
@@ -42,6 +87,8 @@ export function newScene(p = {}) {
     narration: p.narration || '',
     avatarMood: MOOD_OPTIONS.some((m) => m.id === p.avatarMood) ? p.avatarMood : 'explain',
     durationSec: Math.min(40, Math.max(5, Number(p.durationSec) || 12)),
+    diagram: cleanDiagram(p.diagram),
+    image: typeof p.image === 'string' && p.image.startsWith('data:image/') ? p.image : '',
   };
 }
 
@@ -151,6 +198,26 @@ export function buildLocalScenes({ title, subject, grade, durationMin = 3, style
       const q = g.find((s) => /\?/.test(s)) ?? `${short(g[0], 28)}일까요?`;
       keyPoints = [q, '맞습니다', '아닙니다', '다시 생각해 봐요'];
     }
+    const diagram = layout === 'steps'
+      ? { type: 'flow', title: '단계별로 보기', items: keyPoints.slice(0, 4).map((p) => ({ label: p })) }
+      : layout === 'compare'
+        ? (() => {
+          const idx = joined.search(/반면|달리|비해|차이|반대로/);
+          const left = idx > 0 ? joined.slice(0, idx) : keyPoints[0] ?? '';
+          const right = idx > 0 ? joined.slice(idx) : keyPoints[1] ?? '';
+          const ls = sentences(left);
+          const rs = sentences(right);
+          return {
+            type: 'compare',
+            items: [
+              { label: short(ls[0] ?? '왼쪽', 20), value: '', note: '', points: pointsFrom(ls, 2) },
+              { label: short(rs[0] ?? '오른쪽', 20), value: '', note: '', points: pointsFrom(rs, 2) },
+            ],
+          };
+        })()
+        : layout === 'quiz'
+          ? { type: 'quiz', question: keyPoints[0], options: keyPoints.slice(1, 4), answer: 'A', explanation: pointsFrom(g.slice(-2), 2).join(' · ') }
+          : { type: 'cards', items: keyPoints.slice(0, 3).map((p) => ({ label: p })) };
     const lead = i === 0 ? '' : `${bridge[i % bridge.length]} `;
     const narration = `${lead}${g.join(' ')}`.slice(0, 480);
     scenes.push(newScene({
@@ -162,6 +229,7 @@ export function buildLocalScenes({ title, subject, grade, durationMin = 3, style
       narration,
       avatarMood: layout === 'quiz' ? 'question' : i % 3 === 1 ? 'happy' : 'explain',
       durationSec: estSec(narration),
+      diagram,
     }));
   });
 
@@ -173,6 +241,7 @@ export function buildLocalScenes({ title, subject, grade, durationMin = 3, style
     visualNote: '체크 표시',
     narration: `오늘은 ${meta.title}에 대해 공부했습니다. ${takeaways.join(', ')}를 기억해 두세요. 다음 시간에 또 만나요.`,
     avatarMood: 'encourage', durationSec: 12,
+    diagram: { type: 'callout', highlight: takeaways[0] || meta.title, items: takeaways.slice(1, 3).map((t) => ({ label: t })) },
   }));
 
   return fitToDuration(scenes, durationMin);

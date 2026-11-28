@@ -1,4 +1,4 @@
-// 음성 — 서버 TTS(MP3) 받아 디코딩하고, 미리보기·녹화에 쓰는 오디오 엔진
+// 음성 — 서버 TTS(허브 Gemini / Edge 신경망 / 구글) 받아 디코딩하고, 미리보기·녹화에 쓰는 오디오 엔진
 import { synthSpeech } from './api.js';
 
 const toBytes = (b64) => {
@@ -7,6 +7,13 @@ const toBytes = (b64) => {
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
 };
+
+export const ENGINE_LABEL = {
+  'gemini-tts': 'Gemini TTS',
+  'edge-tts': 'Edge 신경망 음성',
+  'google-tts': '구글 번역 음성',
+};
+export const engineLabel = (p) => ENGINE_LABEL[p] ?? '';
 
 export class AudioEngine {
   constructor() {
@@ -50,7 +57,7 @@ export class AudioEngine {
 
   /**
    * 장면 음성을 예약 재생한다.
-   * @param {{parts: AudioBuffer[]}[]} list [{parts, at, rate, detune}]
+   * @param {{parts: AudioBuffer[], at: number, rate?: number, detune?: number}[]} list
    */
   scheduleAt(list, lead = 0.08) {
     this.stopAll();
@@ -103,28 +110,50 @@ export class AudioEngine {
 
 /** 장면별 음성을 받아 두는 곳 */
 export class VoiceBank {
-  constructor(engine) { this.engine = engine; this.map = new Map(); this.fails = new Set(); this.serverDown = false; }
+  constructor(engine) {
+    this.engine = engine;
+    this.map = new Map();
+    this.fails = new Set();
+    this.serverDown = false;
+    this.providers = new Map();   // 아바타 → 마지막으로 받은 음성 엔진
+  }
 
-  key(scene, voice) { return `${voice}|${scene.narration}`; }
+  key(scene, avatar) { return `${avatar}|${scene.narration}`; }
 
-  get(scene, voice) {
-    const hit = this.map.get(this.key(scene, voice));
+  get(scene, avatar) {
+    const hit = this.map.get(this.key(scene, avatar));
     return hit ?? null;
   }
 
-  status(scene, voice) {
-    const k = this.key(scene, voice);
+  status(scene, avatar) {
+    const k = this.key(scene, avatar);
     if (this.map.has(k)) return 'ready';
     if (this.fails.has(k)) return 'failed';
     return 'idle';
   }
 
-  async fetchOne(scene, voice) {
-    const k = this.key(scene, voice);
+  providerOf(scene, avatar) {
+    return this.get(scene, avatar)?.provider ?? '';
+  }
+
+  /** 지금 음성들이 어떤 엔진으로 만들어졌는지 */
+  engineName() {
+    const counts = new Map();
+    for (const v of this.map.values()) {
+      if (!v?.provider) continue;
+      counts.set(v.provider, (counts.get(v.provider) ?? 0) + 1);
+    }
+    let best = ''; let n = 0;
+    for (const [p, c] of counts) if (c > n) { best = p; n = c; }
+    return best;
+  }
+
+  async fetchOne(scene, avatar) {
+    const k = this.key(scene, avatar);
     const text = String(scene.narration ?? '').trim();
     if (!text) { this.fails.add(k); return null; }
     try {
-      const j = await synthSpeech(text, { voice });
+      const j = await synthSpeech(text, { avatar });
       if (!j?.ok || !Array.isArray(j.parts) || !j.parts.length) { this.fails.add(k); return null; }
       const parts = [];
       for (const b64 of j.parts) {
@@ -132,8 +161,9 @@ export class VoiceBank {
         const buffer = await this.engine.ctx.decodeAudioData(bytes.buffer.slice(0));
         parts.push(buffer);
       }
-      const item = { parts, provider: j.provider ?? '' };
+      const item = { parts, provider: j.provider ?? '', mime: j.mime ?? 'audio/mpeg', voice: j.voice ?? '' };
       this.map.set(k, item);
+      this.providers.set(avatar, item.provider);
       this.fails.delete(k);
       return item;
     } catch {
@@ -142,8 +172,8 @@ export class VoiceBank {
     }
   }
 
-  async prepare(scenes, voice, { onProgress, shouldStop } = {}) {
-    const todo = scenes.filter((s) => this.status(s, voice) === 'idle');
+  async prepare(scenes, avatar, { onProgress, shouldStop } = {}) {
+    const todo = scenes.filter((s) => this.status(s, avatar) === 'idle');
     let done = 0; let failed = 0;
     onProgress?.(0, todo.length);
     const queue = [...todo];
@@ -152,7 +182,7 @@ export class VoiceBank {
         if (shouldStop?.()) return;
         if (this.serverDown && failed >= 2) return;
         const s = queue.shift();
-        const res = await this.fetchOne(s, voice);
+        const res = await this.fetchOne(s, avatar);
         if (!res) failed++; else failed = 0;
         if (failed >= 2) this.serverDown = true;
         done++;
@@ -164,8 +194,8 @@ export class VoiceBank {
   }
 
   /** 장면별 실제 재생 길이(초) — 템포 반영 */
-  duration(scene, voice, rate = 1) {
-    const item = this.get(scene, voice);
+  duration(scene, avatar, rate = 1) {
+    const item = this.get(scene, avatar);
     if (!item) return 0;
     const d = item.parts.reduce((n, b) => n + b.duration, 0);
     return d / (rate || 1);

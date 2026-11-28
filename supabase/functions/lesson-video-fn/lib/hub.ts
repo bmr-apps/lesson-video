@@ -73,7 +73,11 @@ async function hubCall(fn: string, body: unknown, opts: { token?: string; timeou
     signal: AbortSignal.timeout(opts.timeoutMs ?? 30_000),
   });
   const j = await r.json().catch(() => ({})) as HubCallBody;
-  if (!r.ok) throw new Error(String(j?.error ?? `${fn} 호출 실패 (${r.status})`));
+  if (!r.ok) {
+    // 부른 쪽이 404(경로 없음)·405 같은 '아직 미지원'을 구분할 수 있게 상태를 붙인다
+    const err = Object.assign(new Error(String(j?.error ?? `${fn} 호출 실패 (${r.status})`)), { status: r.status });
+    throw err;
+  }
   return { status: r.status, body: j };
 }
 
@@ -131,6 +135,76 @@ export async function askHubAi(input: AskAiInput): Promise<{
       total: Number(usage.total_tokens ?? 0),
     },
   };
+}
+
+// ---------- AI 음성 (hub-ai/tts) ----------
+export type HubTtsInput = {
+  text: string;
+  /** Gemini 보이스 이름 (예: Kore·Puck·Charon·Aoede) */
+  voice?: string;
+  /** 기본 gemini:gemini-2.5-flash-preview-tts */
+  model?: string;
+  timeoutMs?: number;
+};
+/**
+ * 허브의 Gemini TTS(hub-ai/tts)에 글을 읽혀 음성 조각을 받는다.
+ * 허브가 아직 이 경로를 모르면 status 404·405 가 붙은 오류를 던진다 — 부른 쪽이 다른 음성으로 내려가면 된다.
+ */
+export async function askHubTts(input: HubTtsInput): Promise<{ parts: string[]; mime: string; model: string; voice: string }> {
+  const { body } = await hubCall('hub-ai/tts', {
+    text: input.text,
+    voice: input.voice,
+    model: input.model ?? 'gemini:gemini-2.5-flash-preview-tts',
+  }, { tokenName: 'AI_TOKEN', timeoutMs: input.timeoutMs ?? 45_000 });
+  const pick = (v: unknown, depth = 0): string[] => {
+    if (depth > 3 || v == null) return [];
+    if (typeof v === 'string') return [v];
+    if (Array.isArray(v)) return v.flatMap((x) => pick(x, depth + 1));
+    if (typeof v === 'object') {
+      const o = v as Record<string, unknown>;
+      for (const k of ['parts', 'audio', 'audio_base64', 'b64_json', 'inline_data', 'inlineData', 'content', 'data']) {
+        if (o[k] !== undefined) return pick(o[k], depth + 1);
+      }
+    }
+    return [];
+  };
+  const parts = pick(body.parts ?? body.audio ?? body.audio_base64 ?? body.inline_data ?? body.data ?? body)
+    .map((s) => s.replace(/^data:[^,]*,/, ''))
+    .filter((s) => s.length > 32);
+  if (!parts.length) throw new Error('허브 음성 응답에 소리가 없습니다.');
+  const mime = String(body.mime ?? body.mime_type ?? (body.inline_data as Record<string, unknown>)?.mime_type ?? 'audio/mpeg');
+  return { parts, mime, model: String(body.model ?? input.model ?? ''), voice: String(body.voice ?? input.voice ?? '') };
+}
+
+// ---------- AI 그림 (hub-ai/image) ----------
+export type HubImageInput = { prompt: string; model?: string; timeoutMs?: number };
+/**
+ * 허브의 Gemini 이미지(hub-ai/image)로 그림을 만든다. 허브가 미지원이면 status 404·405 오류.
+ * 돌려주는 data_url 은 `data:image/png;base64,…` 형태다.
+ */
+export async function askHubImage(input: HubImageInput): Promise<{ data_url: string; mime: string; model: string }> {
+  const { body } = await hubCall('hub-ai/image', {
+    prompt: input.prompt,
+    model: input.model ?? 'gemini:gemini-2.5-flash-image',
+  }, { tokenName: 'AI_TOKEN', timeoutMs: input.timeoutMs ?? 60_000 });
+  const pick = (v: unknown, depth = 0): string[] => {
+    if (depth > 3 || v == null) return [];
+    if (typeof v === 'string') return [v];
+    if (Array.isArray(v)) return v.flatMap((x) => pick(x, depth + 1));
+    if (typeof v === 'object') {
+      const o = v as Record<string, unknown>;
+      for (const k of ['image', 'images', 'parts', 'inline_data', 'inlineData', 'b64_json', 'data', 'url', 'data_url']) {
+        if (o[k] !== undefined) return pick(o[k], depth + 1);
+      }
+    }
+    return [];
+  };
+  const first = pick(body.image ?? body.images ?? body.parts ?? body.inline_data ?? body.data ?? body)[0] ?? '';
+  if (!first) throw new Error('허브 그림 응답이 비어 있습니다.');
+  if (first.startsWith('data:image/')) return { data_url: first, mime: first.slice(5, first.indexOf(';')), model: String(body.model ?? input.model ?? '') };
+  if (/^https?:\/\//.test(first)) throw new Error('허브가 그림 주소만 돌려주어 이 앱에서는 쓸 수 없습니다.');
+  const mime = String(body.mime ?? body.mime_type ?? 'image/png');
+  return { data_url: `data:${mime};base64,${first.replace(/^data:[^,]*,/, '')}`, mime, model: String(body.model ?? input.model ?? '') };
 }
 
 // ---------- 학교 그룹·명부 (hub-directory) ----------

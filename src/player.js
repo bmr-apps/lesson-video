@@ -3,11 +3,11 @@ import { drawFrame, sentenceAt } from './render.js';
 
 const LEAD = 0.35; // 첫 장면이 시작되기 전 여유(초) — 오디오 예약과 화면을 맞춘다
 
-export function buildSegments(scenes, { bank, voice, rate }) {
+export function buildSegments(scenes, { bank, avatar, rate }) {
   const segs = [];
   let start = 0;
   for (const scene of scenes) {
-    const audioDur = bank ? bank.duration(scene, voice, rate) : 0;
+    const audioDur = bank ? bank.duration(scene, avatar, rate) : 0;
     const dur = Math.max(2.5, Math.max(Number(scene.durationSec) || 8, audioDur ? audioDur + 0.5 : 0));
     segs.push({ scene, start, dur, audioDur });
     start += dur;
@@ -102,11 +102,11 @@ export function runTimeline(o) {
 }
 
 /** 장면별 음성을 미리 예약한다 (시작 오프셋 = startAt 이후부터) */
-export function scheduleAudio(engine, segs, { bank, voice, rate, detune, startAt = 0, fallbackChime = true }) {
+export function scheduleAudio(engine, segs, { bank, avatar, rate, detune, startAt = 0, fallbackChime = true }) {
   const items = [];
   let anyAudio = false;
   for (const seg of segs) {
-    const item = bank?.get(seg.scene, voice);
+    const item = bank?.get(seg.scene, avatar);
     if (item?.parts?.length) {
       anyAudio = true;
       items.push({ parts: item.parts, at: seg.start - startAt + LEAD, rate, detune });
@@ -118,7 +118,7 @@ export function scheduleAudio(engine, segs, { bank, voice, rate, detune, startAt
   // 음성이 없는 장면에는 부드러운 알림음
   if (fallbackChime) {
     for (const seg of segs) {
-      if (bank?.get(seg.scene, voice)?.parts?.length) continue;
+      if (bank?.get(seg.scene, avatar)?.parts?.length) continue;
       const at = seg.start - startAt;
       if (at < 0) continue;
       engine.chime(at + LEAD - 0.02, 'start');

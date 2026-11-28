@@ -4,15 +4,15 @@ import './style.css';
 import { applyAppInfo } from './app-info.js';
 import { loginWithGoogle, logout, onUserChange } from './auth.js';
 import { local } from './store.js';
-import { AVATARS, AVATAR_BY_ID, drawAvatarThumb } from './avatar.js';
-import { drawFrame, sentenceAt } from './render.js';
+import { AVATARS, AVATAR_BY_ID, loadAvatarImages } from './avatar.js';
+import { drawFrame, sentenceAt, onSceneImageReady } from './render.js';
 import {
-  DURATIONS, STYLES, LAYOUT_OPTIONS, MOOD_OPTIONS, SAMPLE,
+  DURATIONS, STYLES, LAYOUT_OPTIONS, MOOD_OPTIONS, DIAGRAM_OPTIONS, SAMPLE,
   buildLocalScenes, charsOf, estSec, newScene, totalSec,
 } from './scenes.js';
-import { AudioEngine, VoiceBank } from './audio.js';
+import { AudioEngine, VoiceBank, engineLabel } from './audio.js';
 import { buildSegments, recordVideo, runTimeline, scheduleAudio } from './player.js';
-import { generateScenes, saveProject, listProjects, loadProject, deleteProject, checkHealth } from './api.js';
+import { generateScenes, illustrateScene, saveProject, listProjects, loadProject, deleteProject, checkHealth } from './api.js';
 import { readTextFile } from './pdftext.js';
 import fixWebmDuration from 'fix-webm-duration';
 
@@ -26,7 +26,7 @@ const state = {
   selected: 0,
   source: '',
   projectId: null,
-  meta: { title: '', subject: '', grade: '', durationMin: 3, style: 'friendly', avatar: 'teacher', tone: 0, speed: 1 },
+  meta: { title: '', subject: '', grade: '', durationMin: 3, style: 'friendly', avatar: 'teacher', tone: 0, speed: 1, illustration: false },
   playing: false,
   cancel: false,
   rec: null,
@@ -63,7 +63,7 @@ function toast(msg, bad = false, ms = 3600) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.hidden = true; }, ms);
 }
-const voiceId = () => (AVATAR_BY_ID[state.meta.avatar]?.voice ?? 'ko-KR-SunHiNeural');
+const avatarId = () => state.meta.avatar;
 const detuneOf = () => Number(state.meta.tone) || 0;
 const rateOf = () => Number(state.meta.speed) || 1;
 const subtitlesOn = () => $('#chk-sub').checked;
@@ -105,20 +105,23 @@ function buildControls() {
     b.type = 'button';
     b.className = `avatar-card${a.id === state.meta.avatar ? ' on' : ''}`;
     b.dataset.avatar = a.id;
-    const c = document.createElement('canvas');
-    c.width = 96; c.height = 108;
+    const pic = document.createElement('img');
+    pic.src = a.img;
+    pic.alt = a.name;
+    pic.loading = 'eager';
+    pic.width = 84;
+    pic.height = 84;
     const name = document.createElement('b'); name.textContent = a.name;
     const desc = document.createElement('small'); desc.textContent = a.desc;
-    b.append(c, name, desc);
+    b.append(pic, name, desc);
     cards.append(b);
   }
   const lay = $('#ed-layout');
   for (const l of LAYOUT_OPTIONS) { const o = document.createElement('option'); o.value = l.id; o.textContent = l.label; lay.append(o); }
   const mood = $('#ed-mood');
   for (const m of MOOD_OPTIONS) { const o = document.createElement('option'); o.value = m.id; o.textContent = m.label; mood.append(o); }
-  requestAnimationFrame(() => {
-    $$('.avatar-card canvas').forEach((c) => drawAvatarThumb(c, c.parentElement.dataset.avatar));
-  });
+  const dia = $('#ed-dia-type');
+  for (const d of DIAGRAM_OPTIONS) { const o = document.createElement('option'); o.value = d.id; o.textContent = d.label; dia.append(o); }
 }
 
 function syncMetaInputs() {
@@ -130,6 +133,7 @@ function syncMetaInputs() {
   $('#in-speed').value = String(state.meta.speed);
   $('#in-source').value = state.source;
   $('#src-count').textContent = `${charsOf(state.source)}자`;
+  $('#chk-illust').checked = Boolean(state.meta.illustration);
   $$('#dur-chips .chip-btn').forEach((b) => b.classList.toggle('on', Number(b.dataset.dur) === state.meta.durationMin));
   $$('.avatar-card').forEach((b) => b.classList.toggle('on', b.dataset.avatar === state.meta.avatar));
 }
@@ -143,6 +147,7 @@ const metaFromInputs = () => ({
   avatar: state.meta.avatar,
   tone: Number($('#in-tone').value),
   speed: Number($('#in-speed').value),
+  illustration: $('#chk-illust').checked,
 });
 function captureMeta() {
   state.meta = { ...state.meta, ...metaFromInputs() };
@@ -172,7 +177,7 @@ function goStep(n) {
 // ────────────────────────── 장면 목록·편집 ──────────────────────────
 function sceneListVoice(s) {
   if (!bank) return '';
-  const st = bank.status(s, voiceId());
+  const st = bank.status(s, avatarId());
   return st === 'ready' ? 'ok' : st === 'failed' ? 'no' : 'idle';
 }
 
@@ -232,6 +237,42 @@ function syncEditor() {
   $('#ed-script').value = s.narration;
   $('#ed-visual').value = s.visualNote;
   $('#ed-script-info').textContent = `${charsOf(s.narration)}자 · 약 ${estSec(s.narration)}초`;
+  syncDiagramEditor(s);
+}
+
+function ensureDiagram(s) {
+  if (!s.diagram) s.diagram = { type: 'cards', title: '', highlight: '', question: '', options: [], answer: 'A', explanation: '', items: [] };
+  return s.diagram;
+}
+
+/** 도해 편집 칸 — 종류에 따라 보이는 칸이 달라진다 */
+function diagramLines(d) {
+  if (!d) return '';
+  return (d.items ?? []).map((it) => {
+    const extra = Array.isArray(it.points) && it.points.length ? ` | ${it.points.join(' · ')}` : '';
+    return `${it.label ?? ''} | ${it.value ?? ''}${it.note ? ` | ${it.note}` : ''}${extra}`;
+  }).join('\n');
+}
+function parseDiagramLines(text) {
+  return String(text ?? '').split('\n').map((line) => {
+    const cols = line.split('|').map((x) => x.trim());
+    if (!line.trim()) return null;
+    const [label = '', value = '', note = ''] = cols;
+    const points = note.includes('·') ? note.split('·').map((x) => x.trim()).filter(Boolean) : [];
+    return { label, value, note: points.length ? '' : note, ...(points.length ? { points } : {}) };
+  }).filter(Boolean).slice(0, 4);
+}
+function syncDiagramEditor(s) {
+  const d = s.diagram;
+  $('#ed-dia-type').value = d?.type ?? 'cards';
+  $('#ed-dia-highlight').value = d?.highlight ?? '';
+  $('#ed-dia-items').value = diagramLines(d);
+  $('#ed-dia-question').value = d?.question ?? '';
+  $('#ed-dia-options').value = (d?.options ?? []).join('\n');
+  $('#ed-dia-answer').value = d?.answer || 'A';
+  $('#ed-dia-explanation').value = d?.explanation ?? '';
+  $('#ed-dia-callout').hidden = (d?.type ?? 'cards') !== 'callout';
+  $('#ed-dia-quiz').hidden = (d?.type ?? 'cards') !== 'quiz';
 }
 
 function touchScene() {
@@ -243,8 +284,8 @@ function touchScene() {
 
 function invalidateAudio(s) {
   if (!bank) return;
-  bank.map.delete(bank.key(s, voiceId()));
-  bank.fails.delete(bank.key(s, voiceId()));
+  bank.map.delete(bank.key(s, avatarId()));
+  bank.fails.delete(bank.key(s, avatarId()));
   updateVoiceState();
 }
 
@@ -303,7 +344,7 @@ function updateVoiceState() {
   const el = $('#voice-state');
   if (!bank) { el.textContent = '음성 준비 전'; el.className = 'voice-state'; return; }
   const statuses = state.scenes.map((s) => {
-    const st = bank.status(s, voiceId());
+    const st = bank.status(s, avatarId());
     return st === 'idle' && bank.serverDown ? 'failed' : st;
   });
   const ready = statuses.filter((x) => x === 'ready').length;
@@ -318,10 +359,17 @@ function updateVoiceState() {
     el.textContent = `음성 ${ready}개 준비 · ${failed}개는 자막으로`;
     el.className = 'voice-state ok';
   } else {
-    el.textContent = `음성 준비 완료 · ${ready}/${state.scenes.length}`;
+    const eng = engineLabel(bank.engineName());
+    el.textContent = `음성 준비 완료 · ${ready}/${state.scenes.length}${eng ? ` · ${eng}` : ''}`;
     el.className = 'voice-state ok';
   }
   renderSceneList();
+}
+
+/** 지금 음성 엔진 이름 (화면 표시용) */
+function voiceEngineName() {
+  const eng = bank ? engineLabel(bank.engineName()) : '';
+  return eng || '확인 중';
 }
 
 async function ensureVoices() {
@@ -329,7 +377,7 @@ async function ensureVoices() {
   const e = ensureEngine();
   await e.resume();
   $('#voice-state').textContent = '음성 준비 중…';
-  await bank.prepare(state.scenes, voiceId(), {
+  await bank.prepare(state.scenes, avatarId(), {
     onProgress: () => updateVoiceState(),
     shouldStop: () => state.step !== 2 && state.step !== 3,
   });
@@ -362,10 +410,10 @@ async function playPreview() {
   const e = ensureEngine();
   await e.resume();
   e.setMonitor(true);
-  const { segs, total } = buildSegments(state.scenes, { bank, voice: voiceId(), rate: rateOf() });
+  const { segs, total } = buildSegments(state.scenes, { bank, avatar: avatarId(), rate: rateOf() });
   const from = state.selected;
   const startAt = segs[from].start;
-  scheduleAudio(e, segs.slice(from), { bank, voice: voiceId(), rate: rateOf(), detune: detuneOf(), startAt });
+  scheduleAudio(e, segs.slice(from), { bank, avatar: avatarId(), rate: rateOf(), detune: detuneOf(), startAt });
   state.playing = true;
   setPlayLabel(true);
   player = runTimeline({
@@ -374,7 +422,7 @@ async function playPreview() {
     onScene: (i) => {
       if (i !== state.selected) { state.selected = i; renderSceneList(); syncEditor(); }
       const sc = state.scenes[i];
-      if (sc && !bank?.get(sc, voiceId())?.parts?.length) speakFallback(sc);
+      if (sc && !bank?.get(sc, avatarId())?.parts?.length) speakFallback(sc);
     },
     onProgress: (ratio, i) => {
       $('#tl-fill').style.width = `${Math.round(ratio * 100)}%`;
@@ -412,6 +460,68 @@ function setGenProgress(show, ratio = 0, text = '') {
   if (text) $('#gen-status').textContent = text;
 }
 
+/** 삽화 옵션을 켤 때 한 번 안내 */
+function confirmIllustOnce() {
+  if (!state.meta.illustration || !state.user) return;
+  if (local.get('illustNoticed', false)) return;
+  local.set('illustNoticed', true);
+  toast('[AI 구성 만들기]를 누르면 핵심 장면 3곳에 수업 삽화를 그려 넣어요.', false, 4600);
+}
+
+/** AI 삽화를 16:10 썸네일(JPEG data URL)로 줄인다 */
+function shrinkImage(dataUrl, W = 560, H = 400) {
+  return new Promise((resolve) => {
+    const im = new Image();
+    im.onload = () => {
+      try {
+        const c = document.createElement('canvas');
+        c.width = W; c.height = H;
+        const g = c.getContext('2d');
+        g.fillStyle = '#fbfaf5';
+        g.fillRect(0, 0, W, H);
+        const s = Math.max(W / im.width, H / im.height);
+        g.drawImage(im, (W - im.width * s) / 2, (H - im.height * s) / 2, im.width * s, im.height * s);
+        resolve(c.toDataURL('image/jpeg', 0.82));
+      } catch { resolve(''); }
+    };
+    im.onerror = () => resolve('');
+    im.src = dataUrl;
+  });
+}
+
+/**
+ * 핵심 장면에 수업 삽화를 붙인다 (로그인 + 옵션 켜짐).
+ * 허브가 아직 그림 생성을 지원하지 않으면 한 번만 알리고 조용히 생략한다.
+ */
+async function addIllustrations(scenes) {
+  if (!state.user || !state.meta.illustration || !scenes?.length) return;
+  if (local.get('illustUnsupported', false)) return;
+  const picks = [scenes[0], ...scenes.slice(1).filter((s) => s.layout !== 'quiz' && s.layout !== 'summary').slice(0, 2)]
+    .filter(Boolean).slice(0, 3);
+  let done = 0;
+  for (const sc of picks) {
+    setGenProgress(true, 0.9 + 0.09 * (done / picks.length), `수업 삽화 그리는 중 ${done + 1}/${picks.length}…`);
+    const j = await illustrateScene({
+      title: sc.title,
+      visualNote: sc.visualNote,
+      prompt: `Classroom slide illustration for a lesson titled "${sc.title}". ${sc.visualNote || ''}`.trim(),
+    });
+    if (!j?.ok) {
+      if (j?.skipped) {
+        local.set('illustUnsupported', true);
+        toast(`AI 삽화는 지금 허브에서 쓸 수 없어 생략했어요. (${j.reason || '미지원'})`, false, 5200);
+      }
+      break;
+    }
+    const small = await shrinkImage(j.data_url);
+    if (small) { sc.image = small; done++; renderSceneList(); scheduleRender(); }
+  }
+  if (done) {
+    toast(`수업 삽화 ${done}장을 넣었어요.`, false, 4200);
+    syncEditor(); scheduleRender(); scheduleDraft();
+  }
+}
+
 async function runGenerate() {
   captureMeta();
   if (!state.meta.title) { $('#in-title').focus(); toast('수업 제목을 먼저 적어 주세요.'); return false; }
@@ -441,6 +551,7 @@ async function runGenerate() {
       note = state.user ? '간이 구성(규칙 기반)' : '간이 구성 · 로그인하면 AI가 만듭니다';
     }
     setScenes(scenes);
+    if (state.user && state.meta.illustration) await addIllustrations(state.scenes);
     $('#gen-hint').textContent = `방금 만든 구성: ${note}. 장면 편집에서 고칠 수 있어요.`;
     setGenProgress(true, 1, '완성! 장면 편집으로 이동합니다.');
     goStep(2);
@@ -476,12 +587,12 @@ async function makeVideo() {
   if (state.playing) stopPreview();
   const e = ensureEngine();
   await e.resume();
-  if (!bank || state.scenes.some((s) => bank.status(s, voiceId()) === 'idle')) {
+  if (!bank || state.scenes.some((s) => bank.status(s, avatarId()) === 'idle')) {
     $('#rec-status').textContent = '음성을 준비하고 있어요…';
     $('#rec-progress').hidden = false;
     await ensureVoices();
   }
-  const { segs, total } = buildSegments(state.scenes, { bank, voice: voiceId(), rate: rateOf() });
+  const { segs, total } = buildSegments(state.scenes, { bank, avatar: avatarId(), rate: rateOf() });
   const hasAudio = segs.some((s) => s.audioDur > 0);
   e.setMonitor(false);
   state.cancel = false;
@@ -504,7 +615,7 @@ async function makeVideo() {
         $('#rec-status').textContent = `영상 만드는 중 ${Math.round(ratio * 100)}% · ${i + 1}/${segs.length}장면 · 남은 시간 약 ${fmt(left)} (${fmt(elapsed)} 지남)`;
       },
       shouldStop: () => state.cancel,
-      beforeRun: () => scheduleAudio(e, segs, { bank, voice: voiceId(), rate: rateOf(), detune: detuneOf(), startAt: 0 }),
+      beforeRun: () => scheduleAudio(e, segs, { bank, avatar: avatarId(), rate: rateOf(), detune: detuneOf(), startAt: 0 }),
     });
     if (state.cancel) { toast('영상 만들기를 멈췄어요.'); return; }
     let blob = rec?.blob;
@@ -548,8 +659,9 @@ function updateSummary() {
   $('#sum-scenes').textContent = `${state.scenes.length}장면`;
   $('#sum-length').textContent = `${fmt(total)} (${total}초)`;
   $('#sum-avatar').textContent = AVATAR_BY_ID[state.meta.avatar]?.name ?? '-';
-  const ready = bank ? state.scenes.filter((s) => bank.status(s, voiceId()) === 'ready').length : 0;
+  const ready = bank ? state.scenes.filter((s) => bank.status(s, avatarId()) === 'ready').length : 0;
   $('#sum-voice').textContent = ready ? `한국어 음성 ${ready}/${state.scenes.length}` : '음성 준비 전 (자막·효과음으로도 가능)';
+  $('#sum-engine').textContent = ready ? voiceEngineName() : '-';
   $('#sum-sub').textContent = subtitlesOn() ? '켜짐' : '꺼짐';
 }
 
@@ -664,6 +776,7 @@ async function importFile(file) {
     $('#in-source').value = clean.slice(0, 40000);
     state.source = $('#in-source').value;
     $('#src-count').textContent = `${charsOf(state.source)}자`;
+  $('#chk-illust').checked = Boolean(state.meta.illustration);
     toast(`${file.name}에서 ${charsOf(clean).toLocaleString()}자를 불러왔어요.`);
     scheduleDraft();
   } catch (e) {
@@ -679,6 +792,14 @@ function updateUserUI() {
   $('#who').textContent = u?.email ? u.email : '손님';
   $('#btn-login').hidden = !!u;
   $('#btn-logout').hidden = !u;
+  const illust = $('#chk-illust');
+  illust.disabled = !u;
+  if (!u) illust.checked = false;
+  $('#illust-hint').textContent = u
+    ? 'AI가 핵심 장면에 수업 삽화를 그려 넣습니다 (허브가 지원할 때).'
+    : '삽화는 구글 로그인 후 쓸 수 있어요.';
+  $('#guest-note').hidden = !!u;
+  $('#gen-btn-label').textContent = u ? 'AI로 영상 구성 만들기' : '간이 구성 만들기 (로그인 없이)';
   refreshProjects();
 }
 
@@ -695,6 +816,7 @@ function bind() {
   $('#in-source').addEventListener('input', () => {
     state.source = $('#in-source').value;
     $('#src-count').textContent = `${charsOf(state.source)}자`;
+  $('#chk-illust').checked = Boolean(state.meta.illustration);
     scheduleDraft();
   });
 
@@ -762,6 +884,11 @@ function bind() {
   $('#btn-prev').addEventListener('click', () => selectScene(state.selected - 1, { scroll: true }));
   $('#btn-next').addEventListener('click', () => selectScene(state.selected + 1, { scroll: true }));
   $('#chk-sub').addEventListener('change', () => { paint(0); updateSummary(); scheduleDraft(); });
+  $('#chk-illust').addEventListener('change', () => {
+    state.meta.illustration = $('#chk-illust').checked;
+    confirmIllustOnce();
+    scheduleDraft();
+  });
 
   // 편집 필드
   const ed = $('#editor');
@@ -781,10 +908,18 @@ function bind() {
       clearTimeout(voiceRefresh);
       voiceRefresh = setTimeout(() => {
         if (!bank || !state.scenes[state.selected]) return;
-        bank.fetchOne(state.scenes[state.selected], voiceId()).then(() => updateVoiceState());
+        bank.fetchOne(state.scenes[state.selected], avatarId()).then(() => updateVoiceState());
       }, 1200);
     } else if (t.id === 'ed-visual') s.visualNote = t.value;
-    else return;
+    else if (t.id.startsWith('ed-dia-')) {
+      const d = ensureDiagram(s);
+      if (t.id === 'ed-dia-highlight') d.highlight = t.value;
+      else if (t.id === 'ed-dia-items') d.items = parseDiagramLines(t.value);
+      else if (t.id === 'ed-dia-question') d.question = t.value;
+      else if (t.id === 'ed-dia-options') d.options = t.value.split('\n').map((x) => x.trim()).filter(Boolean).slice(0, 3);
+      else if (t.id === 'ed-dia-explanation') d.explanation = t.value;
+      else return;
+    } else return;
     touchScene();
   });
   ed.addEventListener('change', (e) => {
@@ -793,6 +928,27 @@ function bind() {
     if (e.target.id === 'ed-layout') s.layout = e.target.value;
     else if (e.target.id === 'ed-mood') s.avatarMood = e.target.value;
     else if (e.target.id === 'ed-dur') s.durationSec = Math.min(60, Math.max(4, Number(e.target.value) || 8));
+    else if (e.target.id === 'ed-dia-type') {
+      const d = ensureDiagram(s);
+      d.type = e.target.value;
+      if (!d.items.length && ['cards', 'flow', 'compare'].includes(d.type)) {
+        d.items = s.keyPoints.slice(0, 4).map((p) => ({ label: p, value: '', note: '' }));
+      }
+      if (d.type === 'quiz') {
+        if (!d.question) d.question = s.keyPoints[0] || s.title;
+        if (!d.options.length) d.options = ['맞습니다', '아닙니다', '다시 생각해 봐요'];
+        if (!d.answer) d.answer = 'A';
+      }
+      if (d.type === 'callout' && !d.highlight) d.highlight = s.keyPoints[0] || s.title;
+      $('#ed-dia-callout').hidden = d.type !== 'callout';
+      $('#ed-dia-quiz').hidden = d.type !== 'quiz';
+      $('#ed-dia-items').value = diagramLines(d);
+      $('#ed-dia-highlight').value = d.highlight || '';
+      $('#ed-dia-question').value = d.question || '';
+      $('#ed-dia-options').value = (d.options || []).join('\n');
+      $('#ed-dia-answer').value = d.answer || 'A';
+      $('#ed-dia-explanation').value = d.explanation || '';
+    } else if (e.target.id === 'ed-dia-answer') ensureDiagram(s).answer = e.target.value;
     else return;
     touchScene(); paint(0);
   });
@@ -840,6 +996,7 @@ function bind() {
   $('#btn-delete').addEventListener('click', doDelete);
 
   $('#btn-login').addEventListener('click', async () => { captureMeta(); scheduleDraft(); await loginWithGoogle(); });
+  $('#guest-login').addEventListener('click', () => $('#btn-login').click());
   $('#btn-logout').addEventListener('click', async () => {
     await logout();
     state.user = null;
@@ -861,9 +1018,12 @@ function bind() {
 
 // ────────────────────────── 시작 ──────────────────────────
 async function boot() {
+  await loadAvatarImages();
+  onSceneImageReady(() => scheduleRender());
   buildControls();
   bind();
   syncMetaInputs();
+  updateUserUI();
   await applyAppInfo(' · 수업 영상 제작기').catch(() => null);
   if (!document.title.includes('수업 영상')) document.title = '별무리 비디오 · 수업 영상 제작기 · BMR APPS';
 

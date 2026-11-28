@@ -86,10 +86,20 @@
 
     <div class="card gen-card">
       <div class="gen-row">
-        <button class="btn primary big" id="btn-generate" type="button">✨ AI로 영상 구성 만들기</button>
+        <button class="btn primary big" id="btn-generate" type="button">✨ <span id="gen-btn-label">AI로 영상 구성 만들기</span></button>
         <button class="btn big" id="btn-demo" type="button">샘플로 둘러보기</button>
       </div>
-      <p class="hint" id="gen-hint">로그인하면 학교 공용 AI(<b>Gemini</b>)가 자료를 읽고 장면별 슬라이드·대본·아바타 표정을 만들어 줍니다. 로그인 없이도 간이 구성으로 끝까지 체험할 수 있어요.</p>
+      <label class="check illust-check" for="chk-illust">
+        <input type="checkbox" id="chk-illust">
+        <b>AI 수업 삽화</b>
+        <span class="hint" id="illust-hint">AI가 핵심 장면에 수업 삽화를 그려 넣습니다 (허브가 지원할 때).</span>
+      </label>
+      <p class="hint" id="gen-hint">로그인하면 학교 공용 AI(<b>Gemini</b>)가 자료를 읽고 <b>도입 질문 → 개념·비유 → 단계·비교 도해 → 퀴즈 → 한 줄 정리</b> 순서의 장면을 만듭니다. 로그인 없이도 간이 구성으로 끝까지 체험할 수 있어요.</p>
+      <div class="guest-note" id="guest-note" hidden>
+        <b>지금은 ‘간이 구성’(규칙 기반)</b>이라 자료의 문장을 나눠 장면을 만듭니다.
+        실제 AI 수업 구성(도입 질문·일상 비유·도해·퀴즈 해설)과 수업 삽화를 쓰려면 구글 로그인을 해 주세요.
+        <button class="btn small" id="guest-login" type="button">구글 로그인</button>
+      </div>
       <div class="progress" id="gen-progress" hidden>
         <div class="bar"><i id="gen-bar"></i></div>
         <span id="gen-status">AI가 자료를 읽고 있어요…</span>
@@ -157,7 +167,21 @@
             <div class="field"><label for="ed-dur">길이(초)</label><input id="ed-dur" type="number" min="4" max="60" step="1"></div>
             <div class="field wide"><label for="ed-points">핵심 요점 <small>한 줄에 하나 (비교는 ‘왼쪽: 내용 / 오른쪽: 내용’)</small></label><textarea id="ed-points" rows="4"></textarea></div>
             <div class="field wide"><label for="ed-script">내레이션 대본 <small id="ed-script-info"></small></label><textarea id="ed-script" rows="4"></textarea></div>
-            <div class="field wide"><label for="ed-visual">화면 메모</label><input id="ed-visual" maxlength="60"></div>
+            <div class="field wide"><label for="ed-visual">화면 메모 <small>삽화 설명에도 쓰여요</small></label><input id="ed-visual" maxlength="60"></div>
+          </div>
+          <div class="dia-editor">
+            <h4>도해(그림) 편집</h4>
+            <div class="grid-form">
+              <div class="field"><label for="ed-dia-type">도해 종류</label><select id="ed-dia-type"></select></div>
+              <div class="field" id="ed-dia-callout" hidden><label for="ed-dia-highlight">강조 문장</label><input id="ed-dia-highlight" maxlength="90"></div>
+              <div class="field wide"><label for="ed-dia-items">도해 항목 <small>한 줄에 ‘이름 | 값 | 설명’ (비교는 근거를 · 로)</small></label><textarea id="ed-dia-items" rows="4"></textarea></div>
+            </div>
+            <div class="grid-form" id="ed-dia-quiz" hidden>
+              <div class="field wide"><label for="ed-dia-question">퀴즈 질문</label><input id="ed-dia-question" maxlength="90"></div>
+              <div class="field wide"><label for="ed-dia-options">보기 (한 줄에 하나, 3개)</label><textarea id="ed-dia-options" rows="3"></textarea></div>
+              <div class="field"><label for="ed-dia-answer">정답</label><select id="ed-dia-answer"><option>A</option><option>B</option><option>C</option></select></div>
+              <div class="field"><label for="ed-dia-explanation">해설</label><input id="ed-dia-explanation" maxlength="140"></div>
+            </div>
           </div>
           <p class="hint">대본을 고치면 그 장면의 음성을 다시 받아요. 자막과 입 모양은 대본을 따라 움직입니다.</p>
         </div>
@@ -176,6 +200,7 @@
           <div><dt>길이</dt><dd id="sum-length">-</dd></div>
           <div><dt>아바타</dt><dd id="sum-avatar">-</dd></div>
           <div><dt>음성</dt><dd id="sum-voice">-</dd></div>
+          <div><dt>음성 엔진</dt><dd id="sum-engine">-</dd></div>
           <div><dt>자막</dt><dd id="sum-sub">켜짐</dd></div>
           <div><dt>해상도</dt><dd>1280 × 720 (16:9)</dd></div>
         </dl>
@@ -213,10 +238,10 @@
   <ol>
     <li><b>수업 자료</b>를 넣고 제목·과목·학년·길이·아바타를 고릅니다. PDF·txt·md 파일도 불러올 수 있어요.</li>
     <li><b>✨ AI로 영상 구성 만들기</b>를 누르면 장면별 슬라이드·대본·아바타 표정이 만들어집니다. (로그인 필요 · 로그인 없이도 ‘샘플로 둘러보기’로 체험)</li>
-    <li><b>장면 편집</b>에서 제목·요점·대본·표정·길이를 고치고 순서를 바꿉니다. 오른쪽 미리보기로 확인하세요.</li>
+    <li><b>장면 편집</b>에서 제목·요점·대본·표정·길이를 고치고 순서를 바꿉니다. <b>도해(그림)</b>는 종류(단계·비교·퀴즈·강조·카드)와 항목을 직접 고칠 수 있어요.</li>
     <li><b>영상 만들기</b>에서 🎬 버튼을 누르면 음성이 들어간 <b>.webm</b> 영상이 만들어집니다. 길이만큼 시간이 걸리고, 끝나면 바로 재생·내려받기할 수 있어요.</li>
   </ol>
-  <p class="hint">웹m은 유튜브·프레젠테이션에 바로 올릴 수 있고, mp4가 필요하면 영상 편집 도구에서 한 번 변환해 주세요. 음성 합성이 안 되는 환경에서는 자막과 알림음으로 영상이 만들어집니다.</p>
+  <p class="hint">음성은 허브의 <b>Gemini TTS</b>를 먼저 쓰고, 허브가 아직 지원하지 않으면 <b>Edge 신경망 음성</b>, 그다음 <b>구글 번역 음성</b>으로 자동 전환됩니다. 지금 쓰는 엔진은 미리보기 아래와 3단계 ‘음성 엔진’에 표시돼요. 웹m은 유튜브·프레젠테이션에 바로 올릴 수 있고, mp4가 필요하면 영상 편집 도구에서 한 번 변환해 주세요. 음성 합성이 안 되는 환경에서는 자막과 알림음으로 영상이 만들어집니다.</p>
   <div class="row"><button class="btn" id="btn-help-close" type="button">알겠어요</button></div>
 </dialog>
 

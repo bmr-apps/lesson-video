@@ -22,16 +22,31 @@ export async function generateScenes(payload) {
   return j;
 }
 
-/** 서버 음성 합성 — { ok, parts: [base64], provider } 또는 { ok:false, fallback:'browser' } */
-export async function synthSpeech(text, { voice = 'ko-KR-SunHiNeural', provider = 'auto', signal } = {}) {
+/**
+ * 서버 음성 합성 — { ok, parts: [base64], provider, mime } 또는 { ok:false, fallback:'browser' }
+ * 아바타(avatar)에 따라 허브 Gemini TTS 보이스·Edge 신경망 음성·구글 음성이 자동으로 정해집니다.
+ */
+export async function synthSpeech(text, { avatar = 'teacher', provider = 'auto', signal } = {}) {
   const r = await fetch(`${FN_URL}/tts`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text, voice, provider }),
+    body: JSON.stringify({ text, avatar, provider }),
     signal,
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) return { ok: false, fallback: 'browser', error: j.error || `음성 합성 실패 (${r.status})` };
+  return j;
+}
+
+/** 장면 삽화 (로그인 필요 · 허브가 미지원이면 { ok:false, skipped:true }) */
+export async function illustrateScene({ prompt, title, visualNote }) {
+  const r = await fetch(`${FN_URL}/illustrate`, {
+    method: 'POST',
+    headers: await headers(),
+    body: JSON.stringify({ prompt, title, visualNote }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return { ok: false, skipped: true, reason: j.error || `삽화를 만들지 못했습니다 (${r.status})` };
   return j;
 }
 
