@@ -1,0 +1,12 @@
+{
+  "slug": "lesson-video",
+  "name": "별무리 비디오",
+  "schema": "lesson_video",
+  "db_role": "lesson_video_dev",
+  "bucket": "lesson-video",
+  "function": "lesson-video-fn",
+  "secret_prefix": "LESSON_VIDEO_",
+  "supabase_ref": "psupfmarnyxontorftio",
+  "url": "https://apps.bmrschool.net/lesson-video/",
+  "template": "bmr-app-templates v2"
+}
