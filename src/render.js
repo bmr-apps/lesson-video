@@ -1,6 +1,6 @@
-// 슬라이드 렌더러 — 1280×720 캔버스에 BMR APPS 스타일(네오브루탈리즘) 슬라이드·도해·아바타·자막을 그립니다.
-// 미리보기와 실제 영상 녹화가 같은 drawFrame() 을 쓰므로 화면과 결과물이 같습니다.
-import { drawAvatar, AVATAR_BY_ID } from './avatar.js';
+// 슬라이드 렌더러 — 1280×720 캔버스에 BMR APPS 스타일 슬라이드·도해·강사·자막을 그립니다.
+// 미리보기·실시간 녹화·고속 MP4 렌더가 모두 같은 drawFrame() 을 쓰므로 화면과 결과물이 같습니다.
+import { drawPresenter, avatarOf } from './avatar.js';
 
 export const W = 1280;
 export const H = 720;
@@ -16,7 +16,9 @@ const CO = '#ff614a';
 const PU = '#7e65c1';
 const MUTED = '#5b5b52';
 const FONT = '"Pretendard Variable", Pretendard, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
-const CW = 830;   // 내용 열 너비
+const BAND_X = 866;          // 오른쪽 강사 스튜디오 시작
+const BAND_W = W - BAND_X;
+const CW = 784;              // 내용 열 너비 (강사 자리를 비워 둔다)
 
 const MOOD_COLOR = { happy: CY, explain: PU, question: YE, encourage: GR };
 
@@ -99,6 +101,16 @@ export function sentencesOf(text) {
   return String(text ?? '').replace(/\s+/g, ' ').trim()
     .split(/(?<=[.!?。！？])\s+/).map((s) => s.trim()).filter(Boolean);
 }
+/**
+ * 장면 안 등장 진행률 — 장면이 시작되는 순간(tScene<0.6)에도 내용이 흐려 보이지 않게
+ * 최소 0.86 을 보장한다. (첫 프레임이 반투명하게 보이던 문제)
+ */
+function reveal(view, start, dur = 0.09) {
+  const a = easeOut(clamp01((view.p - start) / dur));
+  const floor = (view.tScene ?? 9) < 0.6 ? 0.86 : 0;
+  return Math.max(a, floor);
+}
+
 export function sentenceAt(text, p) {
   const list = sentencesOf(text);
   if (!list.length) return '';
@@ -123,17 +135,30 @@ function parsePair(line) {
   return { head, items };
 }
 
+/** 바뀌지 않는 배경(종이·격자·스튜디오 벽) 레이어 */
+let baseLayer = null;
+function buildBaseLayer() {
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  g.fillStyle = PAPER;
+  g.fillRect(0, 0, W, H);
+  g.save();
+  g.strokeStyle = 'rgba(17,17,17,0.055)';
+  g.lineWidth = 1;
+  g.beginPath(); g.rect(0, 0, BAND_X, H); g.clip();
+  for (let x = 0; x <= BAND_X; x += 40) { g.beginPath(); g.moveTo(x + 0.5, 0); g.lineTo(x + 0.5, H); g.stroke(); }
+  for (let y = 0; y <= H; y += 40) { g.beginPath(); g.moveTo(0, y + 0.5); g.lineTo(BAND_X, y + 0.5); g.stroke(); }
+  g.restore();
+  drawStudioBand(g);
+  return c;
+}
+
 function drawChrome(ctx, view) {
   const { index, total, avatar, overall } = view;
-  ctx.fillStyle = PAPER;
-  ctx.fillRect(0, 0, W, H);
-  // 격자
-  ctx.save();
-  ctx.strokeStyle = 'rgba(17,17,17,0.055)';
-  ctx.lineWidth = 1;
-  for (let x = 0; x <= W; x += 40) { ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, H); ctx.stroke(); }
-  for (let y = 0; y <= H; y += 40) { ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(W, y + 0.5); ctx.stroke(); }
-  ctx.restore();
+  // 배경(종이·격자·스튜디오 벽)은 한 번만 그려 두고 매 프레임 복사한다 (빠른 렌더)
+  if (!baseLayer) baseLayer = buildBaseLayer();
+  ctx.drawImage(baseLayer, 0, 0);
 
   // 상단 바
   ctx.fillStyle = '#ffffff';
@@ -147,7 +172,11 @@ function drawChrome(ctx, view) {
   ctx.fillStyle = INK; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   ctx.font = fontOf(21, 900); ctx.fillText('별무리 비디오', PAD + 48, 33);
   ctx.fillStyle = MUTED; ctx.font = fontOf(16, 700);
-  ctx.fillText('수업 영상', PAD + 48 + ctx.measureText('별무리 비디오').width + 200, 34);
+  const brandW = ctx.measureText('별무리 비디오').width;
+  ctx.strokeStyle = 'rgba(17,17,17,0.25)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(PAD + 60 + brandW + 14, 24); ctx.lineTo(PAD + 60 + brandW + 14, 42); ctx.stroke();
+  ctx.fillStyle = MUTED;
+  ctx.fillText('수업 영상', PAD + 60 + brandW + 26, 34);
 
   // 오른쪽 장면 표시
   const tag = `${String(index + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`;
@@ -157,12 +186,14 @@ function drawChrome(ctx, view) {
   ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillText(tag, W - PAD - tw / 2, 32);
 
+
+
   // 아래 바
   ctx.fillStyle = '#ffffff'; ctx.fillRect(0, H - FOOT, W, FOOT);
   ctx.strokeStyle = INK; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(0, H - FOOT + 1); ctx.lineTo(W, H - FOOT + 1); ctx.stroke();
   ctx.fillStyle = MUTED; ctx.font = fontOf(15, 700); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  const av = AVATAR_BY_ID[avatar] ?? AVATAR_BY_ID.teacher;
+  const av = avatarOf(avatar);
   ctx.fillText(`별무리 비디오 · ${av.name}`, PAD, H - FOOT / 2 + 1);
   // 진행 막대
   ctx.fillStyle = '#e7e4d8'; ctx.fillRect(0, H - 8, W, 8);
@@ -170,95 +201,84 @@ function drawChrome(ctx, view) {
   ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.strokeRect(0, H - 8, W, 8);
 }
 
-/** 오른쪽 캐릭터 — 원형 메달리온. 장면에 AI 삽화가 있으면 폴라로이드로 함께 붙인다 */
-function drawAvatarStage(ctx, view) {
-  const { avatar, mood, mouth, blink, t, scene } = view;
-  const av = AVATAR_BY_ID[avatar] ?? AVATAR_BY_ID.teacher;
-  const hasArt = Boolean(scene?.image);
-  const size = hasArt ? 240 : 292;
-  const cx = 1078;
-  const cy = hasArt ? 512 : 458;
-  const r = size / 2;
-  const moodColor = MOOD_COLOR[mood] ?? CY;
-
-  // 뒤판 (스티커 느낌) — 살짝 회전한 종이 원
+/** 오른쪽 스튜디오 벽 — 크림 톤 그라데이션과 아주 옅은 바닥 그림자 */
+function drawStudioBand(ctx) {
+  const x = BAND_X;
+  const top = TOP;
+  const h = H - TOP - FOOT;
+  const g = ctx.createLinearGradient(0, top, 0, top + h);
+  g.addColorStop(0, '#f8f4e8');
+  g.addColorStop(0.62, '#f2ecdc');
+  g.addColorStop(1, '#e9e2cf');
+  ctx.fillStyle = g;
+  ctx.fillRect(x, top, BAND_W, h);
+  // 벽의 아주 옅은 세로 결
   ctx.save();
-  ctx.translate(cx, cy);
-  ctx.rotate(-0.02 + Math.sin((t ?? 0) * 0.7) * 0.006);
-  ctx.beginPath();
-  ctx.arc(6, 8, r + 22, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(17,17,17,0.88)';
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(0, 0, r + 22, 0, Math.PI * 2);
-  ctx.fillStyle = '#ffffff';
-  ctx.fill();
-  ctx.lineWidth = 2.5;
-  ctx.strokeStyle = INK;
-  ctx.stroke();
-  // 원 안 옅은 격자
-  ctx.save();
-  ctx.beginPath(); ctx.arc(0, 0, r + 20, 0, Math.PI * 2); ctx.clip();
-  ctx.strokeStyle = 'rgba(17,17,17,0.10)';
-  ctx.lineWidth = 1.2;
-  for (let x = -r - 24; x < r + 24; x += 22) { ctx.beginPath(); ctx.moveTo(x, -r - 30); ctx.lineTo(x, r + 30); ctx.stroke(); }
+  ctx.strokeStyle = 'rgba(17,17,17,0.035)';
+  ctx.lineWidth = 1;
+  for (let i = x + 18; i < W; i += 26) {
+    ctx.beginPath(); ctx.moveTo(i + 0.5, top); ctx.lineTo(i + 0.5, top + h); ctx.stroke();
+  }
+  // 바닥 띠
+  ctx.fillStyle = 'rgba(17,17,17,0.055)';
+  ctx.fillRect(x, top + h - 26, BAND_W, 26);
   ctx.restore();
-  ctx.restore();
-
-  // 장면 표정 색 띠 (아래쪽 호)
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(cx, cy, r + 14, Math.PI * 0.16, Math.PI * 0.84);
-  ctx.lineWidth = 9;
-  ctx.strokeStyle = moodColor;
-  ctx.globalAlpha = 0.85;
-  ctx.stroke();
-  ctx.restore();
-
-  drawAvatar(ctx, { id: av.id, x: cx - r, y: cy - r - Math.sin((t ?? 0) * 1.7) * 1.2, size, mood, mouth, blink, t });
-
-  // AI 삽화 — 폴라로이드
-  if (hasArt) drawPolaroid(ctx, scene, t);
+  // 경계선 (아주 얇게)
+  ctx.fillStyle = 'rgba(17,17,17,0.10)';
+  ctx.fillRect(x, top, 1, h);
 }
 
-function drawPolaroid(ctx, scene, t) {
-  const im = scene.image ? scene.imageEl : null;
-  const x = 916; const y = 104; const w = 268; const h = 196;
-  const a = easeOut(clamp01((t ?? 2) / 0.6));
+/** 장면 삽화 — 스튜디오 벽에 붙인 작은 액자 */
+function drawArtCard(ctx, scene, t, y) {
+  const x = 906; const w = 288; const h = 176;
+  const a = reveal({ p: 1, tScene: t }, 0, 0.6);
   ctx.save();
-  ctx.globalAlpha *= 0.2 + 0.8 * a;
-  ctx.translate(x + w / 2, y + h / 2);
-  ctx.rotate(-0.035);
-  ctx.translate(-(w / 2), -(h / 2));
-  // 종이 틀
-  ctx.fillStyle = 'rgba(17,17,17,0.3)';
-  ctx.fillRect(9, 9, w, h + 34);
+  ctx.globalAlpha *= 0.9 + 0.1 * a;
+  ctx.shadowColor = 'rgba(17,17,17,0.28)';
+  ctx.shadowBlur = 16;
+  ctx.shadowOffsetY = 6;
   ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, w, h + 34);
-  ctx.lineWidth = 3; ctx.strokeStyle = INK;
-  ctx.strokeRect(1.5, 1.5, w - 3, h + 31);
-  // 그림
-  const img = im || primeSceneImage(scene);
+  rr(ctx, x, y, w, h + 30, 10); ctx.fill();
+  ctx.shadowColor = 'transparent';
+  const img = scene.imageEl || primeSceneImage(scene);
   if (img) {
     ctx.save();
-    ctx.beginPath(); ctx.rect(12, 12, w - 24, h - 24); ctx.clip();
-    const s = Math.max((w - 24) / img.width, (h - 24) / img.height);
-    ctx.drawImage(img, 12 + ((w - 24) - img.width * s) / 2, 12 + ((h - 24) - img.height * s) / 2, img.width * s, img.height * s);
+    rr(ctx, x + 10, y + 10, w - 20, h - 16, 6); ctx.clip();
+    const s = Math.max((w - 20) / img.width, (h - 16) / img.height);
+    ctx.drawImage(img, x + 10 + ((w - 20) - img.width * s) / 2, y + 10 + ((h - 16) - img.height * s) / 2, img.width * s, img.height * s);
     ctx.restore();
   } else {
     ctx.fillStyle = '#f1efe4';
-    ctx.fillRect(12, 12, w - 24, h - 24);
+    rr(ctx, x + 10, y + 10, w - 20, h - 16, 6); ctx.fill();
     ctx.fillStyle = MUTED; ctx.font = fontOf(14, 800); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('수업 삽화', w / 2, h / 2);
+    ctx.fillText('수업 삽화', x + w / 2, y + h / 2);
   }
-  // 캡션
-  ctx.fillStyle = INK; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.font = fontOf(13, 850);
-  const cap = String(scene.visualNote || scene.title || '수업 삽화').slice(0, 22);
-  ctx.fillText(cap, w / 2, h + 16);
-  // 테이프
-  ctx.fillStyle = 'rgba(255,220,26,0.85)';
-  ctx.fillRect(w / 2 - 34, -10, 68, 20);
+  ctx.fillStyle = '#3a3a32'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = fontOf(13, 800);
+  const cap = String(scene.visualNote || scene.title || '수업 삽화').slice(0, 24);
+  ctx.fillText(cap, x + w / 2, y + h + 6);
+  ctx.restore();
+}
+
+/** 오른쪽 스튜디오 — 강사가 프레임 없이 벽 앞에 서 있다 (삽화가 있으면 아래쪽에 선다) */
+function drawAvatarStage(ctx, view) {
+  const { avatar, mood, mouth, t, scene } = view;
+  const hasArt = Boolean(scene?.image);
+  const top = hasArt ? 322 : 92;
+  const h = (H - FOOT) - top;
+  if (hasArt) drawArtCard(ctx, scene, t ?? 2, 100);
+  drawPresenter(ctx, {
+    id: avatar, x: BAND_X + 24, y: top, w: BAND_W - 48, h,
+    mood, mouth, t, plate: true, fit: 0.9,
+  });
+  // 발밑을 바닥 빛에 부드럽게 녹인다 (잘린 단면이 보이지 않게)
+  const fade = ctx.createLinearGradient(0, top + h - 108, 0, top + h);
+  fade.addColorStop(0, 'rgba(233,226,207,0)');
+  fade.addColorStop(0.5, 'rgba(230,223,204,0.42)');
+  fade.addColorStop(1, 'rgba(223,215,194,0.98)');
+  ctx.save();
+  ctx.fillStyle = fade;
+  ctx.fillRect(BAND_X + 1, top + h - 108, BAND_W - 1, 108);
   ctx.restore();
 }
 
@@ -284,11 +304,11 @@ function drawSubtitle(ctx, view) {
   const line = view.subtitle;
   if (!line) return;
   ctx.font = fontOf(23, 800);
-  const lines = wrapText(ctx, line, 800).slice(0, 2);
+  const lines = wrapText(ctx, line, CW - 16).slice(0, 2);
   const lh = 27;
   const h = lines.length * lh + 12;
   const y = 660 - h;
-  box(ctx, PAD, y, 852, h, { bg: 'rgba(17,17,17,0.94)', border: INK, bw: 2, shadow: 0 });
+  box(ctx, PAD, y, CW + 16, h, { bg: 'rgba(17,17,17,0.94)', border: INK, bw: 2, shadow: 0 });
   ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   lines.forEach((ln, i) => ctx.fillText(ln, PAD + 18, y + 6 + lh / 2 + i * lh + 1));
 }
@@ -301,7 +321,7 @@ function headOf(ctx, scene, view) {
     chip(ctx, scene.badge || '수업', PAD, y, { bg: YE, size: 17, h: 36, padX: 13, shadow: 4 });
     const appear = easeOut(clamp01((view.tScene ?? 2) / 0.4));
     ctx.save();
-    ctx.globalAlpha *= 0.2 + 0.8 * appear;
+    ctx.globalAlpha *= 0.9 + 0.1 * appear;
     drawText(ctx, scene.title, PAD, y + 44, { size: 37, weight: 900, w: CW, maxLines: 2, lineHeight: 45 });
     ctx.restore();
     view.headDone = true;
@@ -329,7 +349,7 @@ function drawFlowDiagram(ctx, diagram, view, top) {
   const h = Math.min(268, DIA_BOTTOM - top);
   const y = top + 10;
   items.forEach((it, i) => {
-    const a = easeOut(clamp01((view.p - 0.05 - i * 0.08) / 0.09));
+    const a = reveal(view, 0.05 + i * 0.08, 0.09);
     if (a <= 0.01) return;
     const x = PAD + i * (w + gap);
     ctx.save();
@@ -381,7 +401,7 @@ function drawCompareDiagram(ctx, diagram, view, top) {
   const y = top + 10;
   const bgs = [CY, CO];
   cols.forEach((c, i) => {
-    const a = easeOut(clamp01((view.p - 0.06 - i * 0.09) / 0.1));
+    const a = reveal(view, 0.06 + i * 0.09, 0.1);
     if (a <= 0.01) return;
     const x = PAD + i * (w + gap);
     ctx.save();
@@ -413,7 +433,7 @@ function drawQuizDiagram(ctx, diagram, view, top) {
   const opts = (Array.isArray(diagram?.options) ? diagram.options : diaItems(diagram).map((i) => i.label || i.value)).filter(Boolean).slice(0, 3);
   if (!q || !opts.length) return false;
   const qy = top + 4;
-  const a = easeOut(clamp01(view.p / 0.1));
+  const a = reveal(view, 0, 0.1);
   ctx.save();
   ctx.globalAlpha *= a;
   box(ctx, PAD, qy, CW, 108, { bg: YE, shadow: 8, bw: 3 });
@@ -427,7 +447,7 @@ function drawQuizDiagram(ctx, diagram, view, top) {
   const picked = diagram.answer;
   const pickedIdx = ['A', 'B', 'C'].indexOf(String(picked || '').trim().toUpperCase());
   opts.forEach((o, i) => {
-    const aa = easeOut(clamp01((view.p - 0.16 - i * 0.07) / 0.07));
+    const aa = reveal(view, 0.16 + i * 0.07, 0.07);
     if (aa <= 0.01) return;
     const y = oy + i * 44;
     const right = view.p > 0.55 && pickedIdx >= 0;
@@ -448,7 +468,7 @@ function drawQuizDiagram(ctx, diagram, view, top) {
 
   const expl = diagram.explanation || '';
   if (expl && view.p > 0.58) {
-    const ae = easeOut(clamp01((view.p - 0.58) / 0.08));
+    const ae = reveal(view, 0.58, 0.08);
     ctx.save();
     ctx.globalAlpha *= ae;
     const ey = oy + 136;
@@ -464,9 +484,15 @@ function drawCalloutDiagram(ctx, diagram, view, top) {
   const text = diagram?.highlight || diagram?.title || '';
   if (!text) return false;
   const items = diaItems(diagram);
-  const h = Math.min(226, DIA_BOTTOM - top);
-  const y = top + 16;
-  const a = easeOut(clamp01(view.p / 0.12));
+  const y = top + 24;
+  // 내용에 맞춰 높이를 정한다 (빈 공간이 크게 남지 않게)
+  ctx.save();
+  ctx.font = fontOf(33, 900);
+  const lines = wrapText(ctx, text, CW - 130).length;
+  ctx.restore();
+  const itemsH = items.length ? 26 + items.slice(0, 3).length * 30 : 0;
+  const h = Math.min(DIA_BOTTOM - top - 4, Math.max(150, 26 + lines * 44 + itemsH + 22));
+  const a = reveal(view, 0, 0.12);
   ctx.save();
   ctx.globalAlpha *= a;
   ctx.translate(0, (1 - a) * 14);
@@ -477,17 +503,26 @@ function drawCalloutDiagram(ctx, diagram, view, top) {
   ctx.fillRect(PAD, y, CW, h);
   ctx.lineWidth = 3; ctx.strokeStyle = INK;
   ctx.strokeRect(PAD + 1.5, y + 1.5, CW - 3, h - 3);
-  // 테이프
-  ctx.fillStyle = 'rgba(255,255,255,0.75)';
-  ctx.fillRect(PAD + CW / 2 - 46, y - 10, 92, 22);
-  ctx.strokeStyle = 'rgba(17,17,17,0.25)'; ctx.lineWidth = 1;
-  ctx.strokeRect(PAD + CW / 2 - 46, y - 10, 92, 22);
-  drawText(ctx, `“${text}”`, PAD + 26, y + 26, { size: 31, weight: 900, w: CW - 52, maxLines: 3, lineHeight: 42 });
+  // 큰 인용부호
+  ctx.fillStyle = 'rgba(17,17,17,0.18)';
+  ctx.font = fontOf(112, 900);
+  ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+  ctx.fillText('“', PAD + 12, y - 14);
+  let ty = y + 28;
+  ty += drawText(ctx, text, PAD + 58, ty, { size: 33, weight: 900, w: CW - 86, maxLines: 3, lineHeight: 44 });
   if (items.length) {
-    const by = y + h - Math.min(3, items.length) * 28 - 12;
-    items.slice(0, 3).forEach((it, i) => {
-      ctx.fillStyle = INK; ctx.fillRect(PAD + 28, by + i * 28 + 8, 9, 9);
-      drawText(ctx, [it.label, it.value, it.note].filter(Boolean).join(' · '), PAD + 46, by + i * 28 - 1, { size: 17, weight: 760, w: CW - 80, maxLines: 1, lineHeight: 24 });
+    ty += 16;
+    ctx.fillStyle = 'rgba(17,17,17,0.5)';
+    ctx.fillRect(PAD + 30, ty, CW - 60, 2);
+    ty += 14;
+    items.slice(0, 3).forEach((it) => {
+      const label = [it.label, it.value].filter(Boolean).join(' · ');
+      if (!label) return;
+      ctx.fillStyle = INK;
+      ctx.fillRect(PAD + 32, ty + 7, 9, 9);
+      const used = drawText(ctx, label, PAD + 52, ty - 1, { size: 19, weight: 800, w: CW - 90, maxLines: 1, lineHeight: 26 });
+      if (used <= 0) return;
+      ty += Math.max(26, used + 4);
     });
   }
   ctx.restore();
@@ -501,12 +536,14 @@ function drawCardsDiagram(ctx, diagram, view, top) {
   const plain = items.every((it) => !it.value && !it.note);
   if (plain && items.length <= 4) {
     const gap = 14;
-    const h = Math.min(104, Math.floor((DIA_BOTTOM - top - gap * (items.length - 1) - 10) / items.length));
+    const avail = DIA_BOTTOM - top - 10;
+    const h = Math.min(104, Math.floor((avail - gap * (items.length - 1)) / items.length));
+    const startY = top + 10 + Math.max(0, (avail - (h * items.length + gap * (items.length - 1))) / 2);
     const accents = [CY, YE, GR, PU];
     items.forEach((it, i) => {
-      const a = easeOut(clamp01((view.p - 0.05 - i * 0.08) / 0.09));
+      const a = reveal(view, 0.05 + i * 0.08, 0.09);
       if (a <= 0.01) return;
-      const y = top + 10 + i * (h + gap);
+      const y = startY + i * (h + gap);
       ctx.save();
       ctx.globalAlpha *= a;
       ctx.translate((1 - a) * -14, 0);
@@ -531,7 +568,7 @@ function drawCardsDiagram(ctx, diagram, view, top) {
   const y0 = top + 10 + Math.max(0, (avail - (h * rows + gap * (rows - 1))) / 2);
   const accents = [CY, YE, GR, PU];
   items.forEach((it, i) => {
-    const a = easeOut(clamp01((view.p - 0.05 - i * 0.07) / 0.09));
+    const a = reveal(view, 0.05 + i * 0.07, 0.09);
     if (a <= 0.01) return;
     const x = PAD + (i % cols) * (w + gap);
     const y = y0 + Math.floor(i / cols) * (h + gap);
@@ -576,55 +613,52 @@ function drawDiagram(ctx, scene, view, top) {
 
 // ─────────────────────────── 레이아웃(도해가 없을 때) ───────────────────────────
 function drawTitleSlide(ctx, scene, view) {
-  ctx.fillStyle = CY;
-  ctx.fillRect(880, TOP, W - 880, H - TOP - FOOT);
-  ctx.strokeStyle = INK; ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.moveTo(880, TOP); ctx.lineTo(880, H - FOOT); ctx.stroke();
-  ctx.fillStyle = 'rgba(255,255,255,0.35)';
-  ctx.fillRect(920, 96, 46, 46);
-  ctx.fillStyle = YE;
-  ctx.fillRect(1200, 556, 40, 40);
-  ctx.fillStyle = '#fff';
-  ctx.beginPath(); ctx.arc(1232, 130, 22, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.stroke();
-
-  const a = easeOut(clamp01((view.tScene ?? 2) / 0.5));
+  // 내용 열 배경 장식 — 강사 스튜디오와 부딪치지 않게 왼쪽에만
   ctx.save();
-  ctx.globalAlpha *= 0.1 + 0.9 * a;
-  ctx.translate(0, (1 - a) * 24);
-  chip(ctx, scene.badge || '오늘의 수업', PAD, 134, { bg: YE, size: 19, h: 44, padX: 16, shadow: 6 });
-  let y = 198;
-  ctx.font = fontOf(60, 900);
-  const lines = wrapText(ctx, scene.title, 760).slice(0, 2);
+  ctx.fillStyle = 'rgba(10,187,238,0.09)';
+  rr(ctx, PAD - 12, 96, CW + 24, 472, 18); ctx.fill();
+  ctx.fillStyle = 'rgba(255,220,26,0.8)';
+  ctx.fillRect(PAD + CW - 56, 116, 26, 26);
+  ctx.fillStyle = 'rgba(2,194,69,0.55)';
+  ctx.fillRect(PAD + CW - 22, 116, 10, 112);
+  ctx.restore();
+
+  const a = 0.9 + 0.1 * easeOut(clamp01((view.tScene ?? 2) / 0.5));
+  ctx.save();
+  ctx.globalAlpha *= a;
+  chip(ctx, scene.badge || '오늘의 수업', PAD, 130, { bg: YE, size: 19, h: 44, padX: 16, shadow: 6 });
+  let y = 196;
+  ctx.font = fontOf(56, 900);
+  const lines = wrapText(ctx, scene.title, CW - 40).slice(0, 2);
   ctx.fillStyle = INK; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-  lines.forEach((ln, i) => ctx.fillText(ln, PAD, y + i * 70));
-  y += lines.length * 70 + 18;
-  ctx.fillStyle = INK; ctx.fillRect(PAD, y, 110, 9);
-  y += 28;
+  lines.forEach((ln, i) => ctx.fillText(ln, PAD, y + i * 66));
+  y += lines.length * 66 + 16;
+  ctx.fillStyle = CY; ctx.fillRect(PAD, y, 110, 9);
+  y += 26;
   if (view.metaLine) {
     ctx.font = fontOf(21, 800); ctx.fillStyle = MUTED;
     ctx.fillText(view.metaLine, PAD, y);
-    y += 40;
+    y += 38;
   }
   const extra = (scene.keyPoints || []).filter((k) => k && !(view.metaLine || '').includes(k)).slice(0, 2);
   if (extra.length) {
     ctx.fillStyle = YE; ctx.fillRect(PAD, y + 3, 7, 24);
-    drawText(ctx, extra.join('   ·   '), PAD + 16, y - 2, { size: 22, weight: 750, color: '#2b2b2b', w: 700, maxLines: 2, lineHeight: 30 });
-    y += 42;
+    drawText(ctx, extra.join('   ·   '), PAD + 16, y - 2, { size: 22, weight: 750, color: '#2b2b2b', w: CW - 30, maxLines: 2, lineHeight: 30 });
+    y += 40;
   }
   const agenda = Array.isArray(view.agenda) ? view.agenda.slice(0, 3) : [];
   if (agenda.length && y < 420) {
-    y = Math.max(y + 10, 420);
+    y = Math.max(y + 8, 424);
     ctx.font = fontOf(14, 900); ctx.fillStyle = MUTED;
     ctx.fillText('오늘의 순서', PAD, y);
-    y += 28;
+    y += 26;
     agenda.forEach((t, i) => {
-      if (y > 560) return;
+      if (y > 556) return;
       box(ctx, PAD, y, 26, 26, { bg: i ? '#fff' : CY, shadow: 0, bw: 2 });
       ctx.fillStyle = INK; ctx.font = fontOf(13, 900); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText(String(i + 1), PAD + 13, y + 14);
-      drawText(ctx, t, PAD + 36, y + 1, { size: 19, weight: 750, color: '#2b2b2b', w: 700, maxLines: 1, lineHeight: 26 });
-      y += 36;
+      drawText(ctx, t, PAD + 36, y + 1, { size: 19, weight: 750, color: '#2b2b2b', w: CW - 60, maxLines: 1, lineHeight: 26 });
+      y += 34;
     });
   }
   ctx.restore();
@@ -639,7 +673,7 @@ function drawBullets(ctx, scene, view) {
   const startY = y0 + Math.max(0, (avail - step * items.length) / 2);
   items.forEach((item, i) => {
     const start = 0.1 + i * 0.12;
-    const a = easeOut(clamp01((view.p - start) / 0.07));
+    const a = reveal(view, start, 0.07);
     if (a <= 0.01) return;
     const y = startY + i * step + (1 - a) * 24;
     ctx.save();
@@ -648,9 +682,9 @@ function drawBullets(ctx, scene, view) {
     ctx.fillStyle = i % 2 ? '#fff' : INK;
     ctx.font = fontOf(21, 900); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(String(i + 1), PAD + 20, y + 21);
-    drawText(ctx, item, PAD + 60, y - 3, { size: 27, weight: 750, w: 760, maxLines: 2, lineHeight: 36 });
+    drawText(ctx, item, PAD + 60, y - 3, { size: 27, weight: 750, w: CW - 70, maxLines: 2, lineHeight: 36 });
     ctx.fillStyle = 'rgba(17,17,17,0.13)';
-    ctx.fillRect(PAD, y + step - 16, 820, 2);
+    ctx.fillRect(PAD, y + step - 16, CW, 2);
     ctx.restore();
   });
 }
@@ -695,7 +729,7 @@ function drawSummary(ctx, scene, view) {
   const items = scene.keyPoints.slice(0, 3);
   const startY = 238;
   items.forEach((it, i) => {
-    const a = i === 0 ? 1 : easeOut(clamp01((view.p - i * 0.1) / 0.08));
+    const a = i === 0 ? 1 : reveal(view, i * 0.1, 0.08);
     if (a <= 0.01) return;
     ctx.save();
     ctx.globalAlpha *= a;
@@ -704,12 +738,12 @@ function drawSummary(ctx, scene, view) {
     box(ctx, PAD, y, 44, 44, { bg: GR, shadow: 4, bw: 3 });
     ctx.strokeStyle = '#fff'; ctx.lineWidth = 5; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(PAD + 11, y + 23); ctx.lineTo(PAD + 19, y + 32); ctx.lineTo(PAD + 34, y + 13); ctx.stroke();
-    drawText(ctx, it, PAD + 62, y + 2, { size: 26, weight: 750, w: 760, maxLines: 2, lineHeight: 34 });
+    drawText(ctx, it, PAD + 62, y + 2, { size: 26, weight: 750, w: CW - 70, maxLines: 2, lineHeight: 34 });
     ctx.restore();
   });
   const line = scene.diagram?.highlight || scene.keyPoints[0] || '';
   if (line) {
-    const a = easeOut(clamp01((view.p - 0.4) / 0.09));
+    const a = reveal(view, 0.4, 0.09);
     ctx.save();
     ctx.globalAlpha *= a;
     box(ctx, PAD, 496, CW, 62, { bg: INK, shadow: 0, bw: 0 });
@@ -735,15 +769,15 @@ export function drawFrame(ctx, view) {
   ctx.save();
   ctx.globalAlpha = 0.07;
   ctx.fillStyle = INK; ctx.font = fontOf(200, 900); ctx.textAlign = 'right'; ctx.textBaseline = 'bottom';
-  ctx.fillText(String(view.index + 1).padStart(2, '0'), 852, 600);
+  ctx.fillText(String(view.index + 1).padStart(2, '0'), BAND_X - 42, 600);
   ctx.restore();
 
   const scene = view.scene ?? {};
   const enter = easeOut(clamp01((view.tScene ?? 2) / 0.35));
   const isTitle = scene.layout === 'title';
   ctx.save();
-  ctx.translate((1 - enter) * 14, 0);
-  ctx.globalAlpha = 0.65 + 0.35 * enter;
+  ctx.translate((1 - enter) * 10, 0);
+  ctx.globalAlpha = 0.92 + 0.08 * enter;
   if (isTitle) {
     drawTitleSlide(ctx, scene, view);
   } else {

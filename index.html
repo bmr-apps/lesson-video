@@ -33,9 +33,9 @@
     <div class="hero-copy">
       <span class="eyebrow">AI 수업 영상 제작기</span>
       <h1>수업 자료를 넣으면<br><em>영상 한 편</em>이 나옵니다</h1>
-      <p>자료를 붙여넣고 AI로 장면을 만들면 슬라이드·대본·아바타 표정·한국어 음성까지 한 번에 준비돼요. 완성된 16:9 영상은 브라우저에서 바로 내려받을 수 있습니다.</p>
+      <p>자료를 붙여넣고 AI로 장면을 만들면 슬라이드·구어체 대본·인물 강사·한국어 음성까지 한 번에 준비돼요. 완성된 16:9 <b>.mp4</b> 영상은 브라우저에서 10~25초 만에 만들어져 바로 내려받을 수 있습니다.</p>
       <div class="hero-tags">
-        <span>PDF·텍스트 자료</span><span>장면 편집</span><span>립싱크 아바타</span><span>음성 포함 영상</span>
+        <span>PDF·텍스트 자료</span><span>구어체 강의 대본</span><span>인물 강사 아바타</span><span>고속 MP4</span>
       </div>
     </div>
     <div class="hero-art">
@@ -202,7 +202,7 @@
           <div><dt>음성</dt><dd id="sum-voice">-</dd></div>
           <div><dt>음성 엔진</dt><dd id="sum-engine">-</dd></div>
           <div><dt>자막</dt><dd id="sum-sub">켜짐</dd></div>
-          <div><dt>해상도</dt><dd>1280 × 720 (16:9)</dd></div>
+          <div><dt>해상도</dt><dd>1280 × 720 (16:9) · MP4</dd></div>
         </dl>
         <button class="btn primary big" id="btn-record" type="button">🎬 영상 만들기</button>
         <button class="btn big danger" id="btn-cancel" type="button" hidden>중단</button>
@@ -210,14 +210,14 @@
           <div class="bar"><i id="rec-bar"></i></div>
           <span id="rec-status">영상을 만들고 있어요…</span>
         </div>
-        <p class="hint">영상은 이 브라우저에서 실시간으로 만들어져요(영상 길이만큼 걸립니다). 만드는 동안 탭을 닫거나 다른 앱으로 전환하지 마세요.</p>
+        <p class="hint">영상은 이 브라우저 안에서 <b>고속으로</b> 만들어져요(3분 영상도 10~25초). 영상 길이만큼 기다리지 않아도 되고, 만드는 동안 화면에 장면이 차례로 그려집니다. <b>.mp4</b> 파일이라 유튜브·프레젠테이션·휴대폰에 바로 올릴 수 있어요.</p>
       </div>
 
       <div class="card result-card">
-        <div class="card-head"><h2>완성된 영상</h2><span class="tag" id="result-tag" hidden>WebM</span></div>
+        <div class="card-head"><h2>완성된 영상</h2><span class="tag" id="result-tag" hidden>MP4</span></div>
         <div class="video-box" id="video-box"><p class="empty">아직 만든 영상이 없어요.<br>왼쪽 <b>🎬 영상 만들기</b>를 눌러 주세요.</p></div>
         <div class="row wrap" id="result-actions" hidden>
-          <a class="btn primary" id="btn-download" download="lesson-video.webm">⬇ 내려받기</a>
+          <a class="btn primary" id="btn-download" download="lesson-video.mp4">⬇ 내려받기</a>
           <button class="btn small ghost" id="btn-newtake" type="button">다시 만들기</button>
           <span class="hint" id="result-info"></span>
         </div>
@@ -239,9 +239,9 @@
     <li><b>수업 자료</b>를 넣고 제목·과목·학년·길이·아바타를 고릅니다. PDF·txt·md 파일도 불러올 수 있어요.</li>
     <li><b>✨ AI로 영상 구성 만들기</b>를 누르면 장면별 슬라이드·대본·아바타 표정이 만들어집니다. (로그인 필요 · 로그인 없이도 ‘샘플로 둘러보기’로 체험)</li>
     <li><b>장면 편집</b>에서 제목·요점·대본·표정·길이를 고치고 순서를 바꿉니다. <b>도해(그림)</b>는 종류(단계·비교·퀴즈·강조·카드)와 항목을 직접 고칠 수 있어요.</li>
-    <li><b>영상 만들기</b>에서 🎬 버튼을 누르면 음성이 들어간 <b>.webm</b> 영상이 만들어집니다. 길이만큼 시간이 걸리고, 끝나면 바로 재생·내려받기할 수 있어요.</li>
+    <li><b>영상 만들기</b>에서 🎬 버튼을 누르면 음성이 들어간 <b>.mp4</b> 영상이 만들어집니다. 실시간 녹화가 아니라 장면을 빠르게 그려 인코딩하므로 <b>3분 영상도 10~25초</b>면 끝납니다. (고속 인코딩을 지원하지 않는 구형 브라우저만 예전 방식(WebM)으로 만들어요.)</li>
   </ol>
-  <p class="hint">음성은 허브의 <b>Gemini TTS</b>를 먼저 쓰고, 허브가 아직 지원하지 않으면 <b>Edge 신경망 음성</b>, 그다음 <b>구글 번역 음성</b>으로 자동 전환됩니다. 지금 쓰는 엔진은 미리보기 아래와 3단계 ‘음성 엔진’에 표시돼요. 웹m은 유튜브·프레젠테이션에 바로 올릴 수 있고, mp4가 필요하면 영상 편집 도구에서 한 번 변환해 주세요. 음성 합성이 안 되는 환경에서는 자막과 알림음으로 영상이 만들어집니다.</p>
+  <p class="hint">음성은 허브의 <b>Gemini TTS</b>를 먼저 쓰고, 허브가 아직 지원하지 않으면 <b>Edge 신경망 음성</b>, 그다음 <b>구글 번역 음성</b>으로 자동 전환됩니다. 지금 쓰는 엔진은 미리보기 아래와 3단계 ‘음성 엔진’에 표시돼요. 대본은 NotebookLM처럼 학생에게 말을 거는 구어체로 쓰면 훨씬 생생하게 들립니다. 음성 합성이 안 되는 환경에서는 자막과 알림음으로 영상이 만들어집니다.</p>
   <div class="row"><button class="btn" id="btn-help-close" type="button">알겠어요</button></div>
 </dialog>
 

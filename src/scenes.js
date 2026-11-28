@@ -144,10 +144,10 @@ function groupSentences(list, n) {
 }
 
 const BRIDGE = {
-  friendly: ['자, 그럼 살펴볼까요?', '이번엔 이 부분이에요.', '여기서 중요한 점이 있어요.', '함께 생각해 봐요.'],
-  concise: ['다음입니다.', '핵심만 말하면요.', '이어서 보겠습니다.', '정리하면요.'],
-  story: ['그런데 여기서 궁금한 게 생기죠.', '이야기는 이렇게 이어집니다.', '잠깐, 뭔가 이상하지 않나요?', '그다음에 벌어진 일은요.'],
-  exam: ['시험에 나오는 부분입니다.', '정의를 다시 짚습니다.', '비교해서 기억하세요.', '주의할 점입니다.'],
+  friendly: ['자, 그럼 여기서 한 걸음 더 들어가 볼까요?', '그런데 잠깐, 여기서 진짜 중요한 게 뭐냐면요—', '혹시 이런 생각 해 본 적 있나요?', '바로 이 지점이에요.'],
+  concise: ['다음으로 넘어가죠.', '핵심만 말하면요—', '여기서 하나만 더 짚고 갈게요.', '정리하면 이거예요.'],
+  story: ['그런데 여기서 궁금한 게 생기죠.', '이야기는 이렇게 이어집니다.', '잠깐, 뭔가 이상하지 않나요?', '그다음에 벌어진 일은요—'],
+  exam: ['시험에 나오는 부분이에요.', '정의를 다시 짚어 볼게요.', '헷갈리기 쉬운 지점이에요.', '여기서 주의할 점!'],
 };
 
 /**
@@ -168,7 +168,7 @@ export function buildLocalScenes({ title, subject, grade, durationMin = 3, style
     title: meta.title, badge: '오늘의 수업', layout: 'title',
     keyPoints: [],
     visualNote: '수업 표지',
-    narration: `안녕하세요. 오늘은 ${meta.title}을 함께 공부해요. ${intro}`.trim(),
+    narration: `자, 오늘은 ${meta.title} 이야기를 같이 해 볼까요? ${intro}`.trim(),
     avatarMood: 'happy', durationSec: 12,
   }));
 
@@ -239,7 +239,7 @@ export function buildLocalScenes({ title, subject, grade, durationMin = 3, style
     title: '오늘의 정리', badge: '요약', layout: 'summary',
     keyPoints: takeaways.length ? takeaways : [short(meta.title, 26)],
     visualNote: '체크 표시',
-    narration: `오늘은 ${meta.title}에 대해 공부했습니다. ${takeaways.join(', ')}를 기억해 두세요. 다음 시간에 또 만나요.`,
+    narration: `자, 그럼 오늘 얘기 정리해 볼게요. ${takeaways.join(', ')}. 이 세 가지만 기억하고 있어도 충분해요. 다음 시간에 또 만나요!`,
     avatarMood: 'encourage', durationSec: 12,
     diagram: { type: 'callout', highlight: takeaways[0] || meta.title, items: takeaways.slice(1, 3).map((t) => ({ label: t })) },
   }));
@@ -273,3 +273,101 @@ export const SAMPLE = {
     '오늘 배운 광합성의 재료와 결과, 그리고 낮과 밤의 차이를 꼭 기억해 두세요.',
   ].join(' '),
 };
+
+/**
+ * 샘플 장면 — NotebookLM 처럼 학생에게 말을 거는 구어체 대본과 도해를 갖춘 예시.
+ * ('샘플로 둘러보기'에서 그대로 쓰고, AI 대본 톤을 가늠하는 기준이 된다)
+ */
+export const SAMPLE_SCENES = [
+  {
+    title: '광합성, 식물이 밥을 짓는 방법', badge: '도입', layout: 'title',
+    keyPoints: ['빛으로 양분을 만드는 과정', '낮에 일어나는 일', '우리가 숨 쉬는 산소의 출처'],
+    visualNote: '햇빛 아래 잎',
+    narration: '자, 여러분. 혹시 우리가 숨 쉬는 산소가 어디서 오는지 생각해 본 적 있나요? 오늘은 식물이 빛으로 밥을 짓는 과정, 광합성 이야기를 해 볼게요.',
+    avatarMood: 'happy', durationSec: 18,
+  },
+  {
+    title: '광합성이 뭐냐면요', badge: '개념', layout: 'bullets',
+    keyPoints: ['식물이 빛 에너지로 양분을 만드는 과정', '요리하듯 재료를 모아 결과를 만든다', '우리가 밥을 먹는 것과 같은 원리'],
+    visualNote: '요리하는 식물',
+    narration: '먼저 광합성이 뭐냐면요— 식물이 빛 에너지를 이용해서 스스로 양분을 만드는 과정이에요. 우리가 밥을 먹어야 힘이 나듯이, 식물도 스스로 밥을 지어야 살 수 있거든요.',
+    avatarMood: 'explain', durationSec: 21,
+    diagram: {
+      type: 'cards',
+      items: [
+        { label: '빛', value: '에너지원', note: '잎의 엽록체가 받아요' },
+        { label: '물 + 이산화탄소', value: '재료', note: '뿌리와 기공으로 들어와요' },
+        { label: '포도당 + 산소', value: '결과', note: '양분과 숨 쉴 산소' },
+      ],
+    },
+  },
+  {
+    title: '재료는 어디서 올까요', badge: '원리', layout: 'steps',
+    keyPoints: ['빛은 잎의 엽록체가 받는다', '물은 뿌리로 빨아올린다', '이산화탄소는 잎의 기공으로 들어온다', '세 가지가 잎에서 만난다'],
+    visualNote: '빛·물·기체가 잎으로',
+    narration: '그럼 재료는 어디서 올까요? 빛은 잎의 엽록체가 받고, 물은 뿌리로 빨아올리고, 이산화탄소는 잎의 기공으로 들여와요. 세 가지가 한자리에 모이는 거예요.',
+    avatarMood: 'explain', durationSec: 19,
+    diagram: {
+      type: 'flow',
+      items: [
+        { label: '빛 받기', note: '잎의 엽록체에서' },
+        { label: '물 빨아올리기', note: '뿌리에서 줄기로' },
+        { label: '이산화탄소 들이기', note: '잎 뒤의 기공으로' },
+        { label: '양분 만들기', note: '포도당과 산소가 나와요' },
+      ],
+    },
+  },
+  {
+    title: '그래서 뭐가 나올까요', badge: '결과', layout: 'bullets',
+    keyPoints: ['포도당은 식물의 양분이 된다', '산소는 우리가 숨 쉬는 공기가 된다', '재료와 결과가 정확히 짝을 이룬다'],
+    visualNote: '산소가 나오는 잎',
+    narration: '이렇게 모인 빛과 물, 이산화탄소가 만나면 포도당과 산소가 만들어져요. 그런데 여기서 진짜 중요한 게 뭐냐면요— 우리가 숨 쉬는 산소가 바로 이때 나온다는 거예요.',
+    avatarMood: 'happy', durationSec: 20,
+    diagram: {
+      type: 'callout',
+      highlight: '산소는 광합성이 남긴 선물이에요',
+      items: [
+        { label: '포도당', value: '식물이 쓰는 양분' },
+        { label: '산소', value: '우리가 마시는 공기' },
+      ],
+    },
+  },
+  {
+    title: '밤에는 아무 일도 없을까요', badge: '비교', layout: 'compare',
+    keyPoints: ['낮: 광합성이 호흡보다 활발', '밤: 광합성은 멈추고 호흡만', '둘은 반대가 아니라 함께 하는 일'],
+    visualNote: '낮과 밤의 잎',
+    narration: '그럼 밤에는 아무 일도 안 일어날까요? 아니에요. 밤에는 광합성 대신 호흡만 해요. 낮에는 광합성이 호흡보다 훨씬 활발하고, 밤에는 호흡만 남는 거죠.',
+    avatarMood: 'question', durationSec: 20,
+    diagram: {
+      type: 'compare',
+      items: [
+        { label: '낮', value: '광합성 + 호흡', points: ['빛이 있으면 광합성이 활발', '산소를 밖으로 내보내요'] },
+        { label: '밤', value: '호흡만', points: ['광합성은 잠시 멈춤', '이산화탄소를 내보내요'] },
+      ],
+    },
+  },
+  {
+    title: '확인해 볼까요', badge: '확인', layout: 'quiz',
+    keyPoints: ['광합성에 꼭 필요한 기체는?', '이산화탄소', '산소', '질소'],
+    visualNote: '기체를 고르는 퀴즈',
+    narration: '자, 그럼 확인해 볼까요? 광합성에 꼭 필요한 기체는 무엇일까요? 이산화탄소, 산소, 질소 중에서 골라 보세요. 정답은 이산화탄소예요. 산소는 광합성이 끝난 뒤에 나오는 결과물이거든요.',
+    avatarMood: 'question', durationSec: 22,
+    diagram: {
+      type: 'quiz', question: '광합성에 꼭 필요한 기체는?',
+      options: ['이산화탄소', '산소', '질소'], answer: 'A',
+      explanation: '이산화탄소가 재료로 들어가고, 산소는 결과로 나와요.',
+    },
+  },
+  {
+    title: '오늘의 한 줄', badge: '정리', layout: 'summary',
+    keyPoints: ['빛과 물, 이산화탄소로 양분을 만든다', '그때 산소가 함께 나온다', '그래서 식물을 밝은 곳에 둔다'],
+    visualNote: '햇빛과 물뿌리개',
+    narration: '자, 오늘 이야기 정리해 볼게요. 광합성은 빛으로 양분을 만드는 과정이고, 산소는 그 결과로 나와요. 그래서 식물을 밝은 곳에 두고 물을 꾸준히 주는 게 중요해요. 다음 시간에 또 만나요!',
+    avatarMood: 'encourage', durationSec: 21,
+    diagram: {
+      type: 'callout',
+      highlight: '빛 → 양분, 그리고 우리가 숨 쉬는 산소',
+      items: [{ label: '재료', value: '빛 · 물 · 이산화탄소' }, { label: '결과', value: '포도당 · 산소' }],
+    },
+  },
+];

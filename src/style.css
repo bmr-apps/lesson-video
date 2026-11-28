@@ -128,7 +128,7 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; }
 /* 아바타 카드 */
 .avatars { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .avatar-card { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 6px 10px; background: #fff; border: 2px solid var(--ink); box-shadow: var(--shadow-sm); cursor: pointer; text-align: center; }
-.avatar-card img { width: 78px; height: 78px; display: block; border-radius: 50%; border: 2px solid var(--ink); background: var(--paper); object-fit: cover; box-shadow: 2px 2px 0 var(--ink); }
+.avatar-card img { width: 86px; height: 100px; display: block; border-radius: 12px; border: 2px solid var(--ink); background: #f5f0e1; object-fit: contain; object-position: center bottom; box-shadow: 2px 2px 0 var(--ink); }
 .avatar-card b { font-size: 13.5px; font-weight: 900; }
 .avatar-card small { font-size: 11px; font-weight: 700; color: var(--muted); line-height: 1.3; }
 .avatar-card.on { background: #e8f8fd; box-shadow: 5px 5px 0 var(--ink); transform: translate(-1px, -1px); }

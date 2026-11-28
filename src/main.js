@@ -7,11 +7,12 @@ import { local } from './store.js';
 import { AVATARS, AVATAR_BY_ID, loadAvatarImages } from './avatar.js';
 import { drawFrame, sentenceAt, onSceneImageReady } from './render.js';
 import {
-  DURATIONS, STYLES, LAYOUT_OPTIONS, MOOD_OPTIONS, DIAGRAM_OPTIONS, SAMPLE,
+  DURATIONS, STYLES, LAYOUT_OPTIONS, MOOD_OPTIONS, DIAGRAM_OPTIONS, SAMPLE, SAMPLE_SCENES,
   buildLocalScenes, charsOf, estSec, newScene, totalSec,
 } from './scenes.js';
 import { AudioEngine, VoiceBank, engineLabel } from './audio.js';
 import { buildSegments, recordVideo, runTimeline, scheduleAudio } from './player.js';
+import { fastMp4Available, renderMp4, FPS } from './mp4.js';
 import { generateScenes, illustrateScene, saveProject, listProjects, loadProject, deleteProject, checkHealth } from './api.js';
 import { readTextFile } from './pdftext.js';
 import fixWebmDuration from 'fix-webm-duration';
@@ -571,8 +572,8 @@ function loadSample() {
   };
   state.source = SAMPLE.text;
   syncMetaInputs();
-  setScenes(buildLocalScenes({ ...state.meta, sourceText: state.source }));
-  toast('예시 수업(광합성)으로 장면을 만들었어요. 편집하거나 바로 영상을 만들어 보세요.');
+  setScenes(SAMPLE_SCENES.map((s) => newScene(s)));
+  toast('예시 수업(광합성)으로 장면을 만들었어요. 구어체 대본과 인물 강사를 바로 확인해 보세요.');
   goStep(2);
 }
 
@@ -596,6 +597,7 @@ async function makeVideo() {
   }
   const { segs, total } = buildSegments(state.scenes, { bank, avatar: avatarId(), rate: rateOf() });
   const hasAudio = segs.some((s) => s.audioDur > 0);
+  const fast = fastMp4Available();
   e.setMonitor(false);
   state.cancel = false;
   $('#btn-record').disabled = true;
@@ -603,36 +605,62 @@ async function makeVideo() {
   $('#rec-progress').hidden = false;
   $('#rec-bar').classList.remove('full');
   $('#rec-bar').style.width = '0%';
-  $('#rec-status').textContent = hasAudio ? '영상을 만들고 있어요…' : '음성 없이 자막·효과음으로 만들고 있어요…';
+  $('#rec-status').textContent = fast
+    ? '고속 MP4로 만들고 있어요… (기다리지 않고 바로 인코딩합니다)'
+    : (hasAudio ? '영상을 만들고 있어요…' : '음성 없이 자막·효과음으로 만들고 있어요…');
   const startedAt = Date.now();
   const stage = $('#stage');
   const stageHome = stage?.parentNode;
   const stageNext = stage?.nextSibling ?? null;
   if (stage && $('#video-box')) { $('#video-box').textContent = ''; $('#video-box').append(stage); }
   try {
-    const rec = await recordVideo({
-      canvas: $('#stage'), segs, total, startAt: 0, engine: e,
-      subtitleOn: subtitlesOn(), avatar: state.meta.avatar, metaLine: metaLine(),
-      onScene: (i) => { state.selected = i; renderSceneList(); syncEditor(); },
-      onProgress: (ratio, i) => {
-        $('#rec-bar').style.width = `${Math.round(ratio * 100)}%`;
-        const elapsed = (Date.now() - startedAt) / 1000;
-        const left = Math.max(0, Math.round(total - ratio * total));
-        $('#rec-status').textContent = `영상 만드는 중 ${Math.round(ratio * 100)}% · ${i + 1}/${segs.length}장면 · 남은 시간 약 ${fmt(left)} (${fmt(elapsed)} 지남)`;
-      },
-      shouldStop: () => state.cancel,
-      beforeRun: () => scheduleAudio(e, segs, { bank, avatar: avatarId(), rate: rateOf(), detune: detuneOf(), startAt: 0 }),
-    });
-    if (state.cancel) { toast('영상 만들기를 멈췄어요.'); return; }
-    let blob = rec?.blob;
-    if (!blob || blob.size < 1000) throw new Error('영상 파일이 만들어지지 않았어요. 크롬·엣지에서 다시 시도해 주세요.');
-    // MediaRecorder 로 만든 WebM 은 길이 정보가 비어 있어 재생 시간이 안 보인다 → 길이를 채워 넣는다
-    if (String(blob.type).includes('webm') && !rec.stopped) {
-      try { blob = await fixWebmDuration(blob, Math.round(total * 1000)); } catch { /* 원본 그대로 */ }
+    let blob = null;
+    let ms = 0;
+    let quiet = false;
+    if (fast) {
+      const res = await renderMp4({
+        canvas: $('#stage'), segs, total, avatar: state.meta.avatar, bank,
+        subtitleOn: subtitlesOn(), metaLine: metaLine(), rate: rateOf(), detune: detuneOf(), fps: FPS,
+        agenda: state.scenes.slice(1, 4).map((x) => x.title),
+        onScene: (i) => { state.selected = i; renderSceneList(); syncEditor(); },
+        onProgress: (ratio, d) => {
+          $('#rec-bar').style.width = `${Math.round(ratio * 100)}%`;
+          $('#rec-status').textContent = `고속 렌더링 ${Math.round(ratio * 100)}% · ${d.frames}/${d.total}프레임 · ${(d.ms / 1000).toFixed(1)}초 지남`;
+        },
+        shouldStop: () => state.cancel,
+      });
+      if (res.canceled) { toast('영상 만들기를 멈췄어요.'); return; }
+      blob = res.blob;
+      ms = res.ms;
+      quiet = !res.audioCodec;
+      if (quiet) toast('이 브라우저는 음성 인코더가 없어 무음 MP4로 만들었어요. (자막으로 확인)', false, 5200);
+    } else {
+      const rec = await recordVideo({
+        canvas: $('#stage'), segs, total, startAt: 0, engine: e,
+        subtitleOn: subtitlesOn(), avatar: state.meta.avatar, metaLine: metaLine(),
+        onScene: (i) => { state.selected = i; renderSceneList(); syncEditor(); },
+        onProgress: (ratio, i) => {
+          $('#rec-bar').style.width = `${Math.round(ratio * 100)}%`;
+          const elapsed = (Date.now() - startedAt) / 1000;
+          const left = Math.max(0, Math.round(total - ratio * total));
+          $('#rec-status').textContent = `영상 만드는 중 ${Math.round(ratio * 100)}% · ${i + 1}/${segs.length}장면 · 남은 시간 약 ${fmt(left)} (${fmt(elapsed)} 지남)`;
+        },
+        shouldStop: () => state.cancel,
+        beforeRun: () => scheduleAudio(e, segs, { bank, avatar: avatarId(), rate: rateOf(), detune: detuneOf(), startAt: 0 }),
+      });
+      if (state.cancel) { toast('영상 만들기를 멈췄어요.'); return; }
+      blob = rec?.blob;
+      ms = Date.now() - startedAt;
+      if (blob && String(blob.type).includes('webm') && !rec.stopped) {
+        try { blob = await fixWebmDuration(blob, Math.round(total * 1000)); } catch { /* 원본 그대로 */ }
+      }
+      if (fast === false) toast('이 브라우저는 고속 MP4(WebCodecs)를 지원하지 않아 예전 방식으로 만들었어요. 크롬·엣지·안드로이드 크롬에서는 더 빠른 MP4로 만들어져요.', false, 6200);
     }
+    if (!blob || blob.size < 1000) throw new Error('영상 파일이 만들어지지 않았어요. 크롬·엣지에서 다시 시도해 주세요.');
     if (state.rec?.url) URL.revokeObjectURL(state.rec.url);
     const url = URL.createObjectURL(blob);
-    const ext = String(blob.type).includes('mp4') ? 'mp4' : 'webm';
+    const isMp4 = String(blob.type).includes('mp4');
+    const ext = isMp4 ? 'mp4' : 'webm';
     const name = `${(state.meta.title || '수업영상').replace(/[\\/:*?"<>|]+/g, ' ').trim()}-수업영상.${ext}`;
     state.rec = { url, blob, name };
     const box = $('#video-box');
@@ -644,10 +672,12 @@ async function makeVideo() {
     dl.href = url; dl.download = name;
     $('#result-actions').hidden = false;
     $('#result-tag').hidden = false;
-    $('#result-info').textContent = `${(blob.size / 1048576).toFixed(1)}MB · 길이 ${fmt(total)}`;
+    $('#result-tag').textContent = isMp4 ? (quiet ? 'MP4 · 무음' : 'MP4') : 'WebM';
+    const speed = total > 0 ? (total / Math.max(0.5, ms / 1000)).toFixed(1) : '-';
+    $('#result-info').textContent = `${(blob.size / 1048576).toFixed(1)}MB · 길이 ${fmt(total)} · 만드는 데 ${(ms / 1000).toFixed(1)}초 (${speed}배 빠름)`;
     $('#rec-bar').classList.add('full');
-    $('#rec-status').textContent = '완성! 아래에서 재생하거나 내려받으세요.';
-    toast('수업 영상이 완성됐어요! 🎬 바로 재생하거나 내려받으세요.', false, 5000);
+    $('#rec-status').textContent = isMp4 ? '완성! .mp4 파일이에요. 아래에서 재생하거나 내려받으세요.' : '완성! 아래에서 재생하거나 내려받으세요.';
+    toast(isMp4 ? `수업 영상(.mp4)이 ${(ms / 1000).toFixed(1)}초 만에 완성됐어요! 🎬` : '수업 영상이 완성됐어요! 🎬', false, 5000);
   } catch (err) {
     toast(err?.message || '영상을 만들지 못했습니다.', true, 6000);
     $('#rec-status').textContent = `실패: ${err?.message || err}`;
