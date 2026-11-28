@@ -6,11 +6,12 @@
 //   GET  /hello     부른 사람(user)과 비밀값 설정 여부
 //   POST /generate  (로그인 필요) { title, subject, grade, durationMin, style, sourceText } → { scenes: [...] }
 //   POST /illustrate (로그인 필요) { prompt, title, visualNote } → { ok, data_url } (허브가 미지원이면 ok:false)
-//   POST /tts       { text, avatar?, voice?, provider? } → { ok, mime, provider, parts: [base64...] }
-//                   provider: 'gemini-tts' | 'edge-tts' | 'google-tts'
+//   POST /tts       (로그인 필요) { text, avatar?, mood? } → { ok, mime, provider, parts: [base64...] }
+//                   provider: 'gemini-tts' (허브 Gemini TTS 만 씁니다)
 //
-// 음성 순서: 1순위 허브 Gemini TTS(hub-ai/tts) → 2순위 Edge 신경망 음성 → 3순위 구글 번역 TTS.
-// 허브가 아직 /tts 를 모르면(404·405) 자동으로 다음 단계로 내려가고, 응답의 provider 로 화면에 엔진을 표시합니다.
+// 음성: 허브 Gemini TTS(hub-ai/tts) 한 가지. 장면 대본 하나를 가능한 한 한 번(최대 7,500자)에 합성합니다.
+// 로그인하지 않았거나 허브가 막히면(401·403·404·405·429) { ok:false, fallback:'browser' } 를 돌려주고,
+// 화면은 브라우저 음성(Web Speech)+자막으로 내려갑니다. 비공식 음성 서비스(구글 번역·Edge)는 쓰지 않습니다.
 //
 // AI: 학교 공용 게이트웨이 hub-ai (LESSON_VIDEO_AI_TOKEN). 업체 키는 허브에만 있고 브라우저로 나가지 않습니다.
 import postgres from 'npm:postgres@3.4.5';
@@ -20,6 +21,10 @@ const FN = 'lesson-video-fn';
 const SCHEMA = 'lesson_video';
 const PREFIX = 'LESSON_VIDEO_';
 const ORIGINS = ['https://apps.bmrschool.net', 'http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:4173', 'http://127.0.0.1:4173'];
+
+/** 장면 하나의 길이 범위(초) — 화면(편집기·scenes.js)과 같은 값 */
+const DUR_MIN = 4;
+const DUR_MAX = 60;
 
 const secret = (name: string) => Deno.env.get(PREFIX + name) ?? '';
 const DB_URL = secret('DB_URL');
@@ -237,19 +242,19 @@ export function normalizeScenes(raw: unknown, durationMin: number): { scenes: Sc
       visualNote: str(o.visualNote, 60),
       narration: narration || `${title}에 대해 알아봅니다.`,
       avatarMood: MOODS.includes(o.avatarMood as Mood) ? o.avatarMood as Mood : 'explain',
-      durationSec: clampInt(o.durationSec, 6, 40, Math.min(24, Math.max(8, est))),
+      durationSec: clampInt(o.durationSec, DUR_MIN, DUR_MAX, Math.min(24, Math.max(8, est))),
       diagram: normalizeDiagram(o.diagram, { ...scene, narration }),
     });
   }
   if (!out.length) throw new Error('AI 가 만든 장면이 없습니다.');
   if (out[0].layout !== 'title') out[0].layout = 'title';
   if (out[out.length - 1].layout !== 'summary' && out.length > 2) out[out.length - 1].layout = 'summary';
-  // 목표 길이에 맞춰 길이를 비례 조정 (한 장면 6~40초)
+  // 목표 길이에 맞춰 길이를 비례 조정 (한 장면 DUR_MIN~DUR_MAX초)
   const target = durationMin * 60;
   let sum = out.reduce((n, s) => n + s.durationSec, 0);
   if (sum > 0 && Math.abs(sum - target) / target > 0.12) {
     const k = target / sum;
-    for (const s of out) s.durationSec = Math.min(40, Math.max(6, Math.round(s.durationSec * k)));
+    for (const s of out) s.durationSec = Math.min(DUR_MAX, Math.max(DUR_MIN, Math.round(s.durationSec * k)));
     sum = out.reduce((n, s) => n + s.durationSec, 0);
   }
   return { scenes: out, totalSec: sum };
@@ -282,7 +287,8 @@ async function generate(req: Request, user: User): Promise<Response> {
   const messages = [{ role: 'user' as const, content: userPrompt(input) }];
 
   let lastErr = '';
-  const models: (string | undefined)[] = ['gemini:gemini-3.8-flash', undefined];
+  // 1차 실패 시 허용 목록에 있는 다른 모델로 한 번 더 (허브 기본 모델과 같은 모델로 되풀이하지 않는다)
+  const models: string[] = ['gemini:gemini-3.8-flash', 'gemini:gemini-2.5-flash-lite'];
   for (let attempt = 0; attempt < 2; attempt++) {
     const started = Date.now();
     const chosenModel = models[attempt];
@@ -299,7 +305,7 @@ async function generate(req: Request, user: User): Promise<Response> {
       console.log(FN, 'generate ok', { attempt, scenes: scenes.length, totalSec, ms: Date.now() - started, tokens: ai.tokens.total });
       return json(req, 200, {
         ok: true, scenes, total_sec: totalSec,
-        meta: { model: ai.model || chosenModel || 'hub-default', provider: ai.provider, tokens: ai.tokens, attempt, ms: Date.now() - started },
+        meta: { model: ai.model || chosenModel, provider: ai.provider, tokens: ai.tokens, attempt, ms: Date.now() - started },
       });
     } catch (e) {
       lastErr = (e as Error)?.message ?? String(e);
@@ -332,56 +338,76 @@ async function illustrate(req: Request, user: User): Promise<Response> {
   } catch (e) {
     const msg = (e as Error)?.message ?? String(e);
     const status = (e as { status?: number })?.status ?? 0;
-    console.log(FN, 'illustrate skip', status, msg.slice(0, 160));
-    return json(req, 200, { ok: false, skipped: true, reason: status === 404 || status === 405 ? '허브가 아직 그림 생성을 지원하지 않습니다.' : msg.slice(0, 160) });
+    console.log(FN, 'illustrate fail', status, msg.slice(0, 160));
+    // 404·405 만 '허브가 아직 모름'(unsupported) — 화면이 오래 기억해도 된다. 그 밖(400·429·5xx…)은 일시 오류라 다시 시도하면 된다.
+    const unsupported = status === 404 || status === 405;
+    const reason = unsupported ? '허브가 아직 그림 생성을 지원하지 않습니다.'
+      : status === 429 ? '허브 AI 사용 한도에 걸렸어요. 잠시 뒤 다시 시도해 주세요.'
+      : status >= 500 ? '허브가 잠시 응답하지 않아요. 잠시 뒤 다시 시도해 주세요.'
+      : (msg.slice(0, 160) || '삽화를 만들지 못했어요. 다시 시도해 주세요.');
+    return json(req, 200, { ok: false, skipped: unsupported, unsupported, retry: !unsupported, status, reason });
   }
 }
 
 // ───────────────────────────── 음성 합성 (TTS) ─────────────────────────────
 type TtsResult = { bytes: Uint8Array; provider: string; mime: string; voice: string };
 
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-
-/** 강사(인물 아바타)별 목소리 — 허브 Gemini TTS 이름 · Edge 신경망 음성 · 연기 지시문 */
-type VoiceCfg = { gemini: string; edge: string; edgeRate: string; pitch: string; direction: string };
+/** 강사(인물 아바타)별 목소리 — 허브 Gemini TTS 이름 · 연기 지시문 */
+type VoiceCfg = { gemini: string; direction: string };
 const VOICES: Record<string, VoiceCfg> = {
   teacher: {
-    gemini: 'Kore', edge: 'ko-KR-SunHiNeural', edgeRate: '-2%', pitch: '+0Hz',
+    gemini: 'Kore',
     direction: 'You are a warm, gentle Korean female teacher in her thirties talking to a high-school class. Speak conversationally and encouragingly, with a smile in your voice and natural pauses. Never sound like a textbook narration.',
   },
   mentor: {
-    gemini: 'Charon', edge: 'ko-KR-InJoonNeural', edgeRate: '+2%', pitch: '-4Hz',
+    gemini: 'Charon',
     direction: 'You are a confident, clear Korean male science teacher in his thirties. Speak in a smart, friendly, measured way, explaining step by step to a curious student.',
   },
   tutor: {
-    gemini: 'Puck', edge: 'ko-KR-HyunsuMultilingualNeural', edgeRate: '+5%', pitch: '+4Hz',
+    gemini: 'Puck',
     direction: 'You are a bright, energetic Korean male tutor in his twenties. Speak in an upbeat, playful way like a friendly older brother, with lively rising intonation.',
   },
   prof: {
-    gemini: 'Autonoe', edge: 'ko-KR-SeoHyeonNeural', edgeRate: '-4%', pitch: '-6Hz',
+    gemini: 'Autonoe',
     direction: 'You are a calm, seasoned Korean female professor in her sixties. Speak with warm authority and unhurried pacing, with thoughtful pauses.',
   },
 };
 /** 예전 아바타 id(동물·로봇) → 지금 인물 강사 */
 const LEGACY_AVATAR: Record<string, string> = { robot: 'mentor', owl: 'prof', bear: 'tutor' };
-/** 장면 표정에 맞춘 한 줄 연기 지시 (Gemini TTS 전용 — Edge·구글 음성에는 붙이지 않는다) */
+/** 장면 표정에 맞춘 한 줄 연기 지시 */
 const MOOD_TONE: Record<string, string> = {
   happy: 'Sound cheerful, with a smile in your voice.',
   explain: 'Sound clear and thoughtful, like explaining to a student right next to you.',
   question: 'Sound genuinely curious, with a real question rising at the end.',
   encourage: 'Sound warm and encouraging, like cheering the student on.',
 };
-const EDGE_FALLBACK = 'ko-KR-SunHiNeural';
 
-/** 긴 글을 문장 경계에서 잘라 조각으로 나눈다 (조각마다 음성 하나) */
-export function splitForTts(text: string, limit = 170): string[] {
+/** 한 번에 합성하는 글자 수 (허브 한도 8,000자 − 연기 지시문 여유) */
+const TTS_CALL_LIMIT = 7_500;
+/** 한 장면에 쓰는 글 최대 길이 */
+const TTS_TEXT_MAX = 8_000;
+
+/**
+ * 한국어 문장 끝 분리 — 마침표·물음표·느낌표·말줄임표(뒤에 따옴표·괄호 허용) 뒤의 공백,
+ * 그리고 '…다./…요./…죠./…까?' 처럼 한글 종결어미 바로 뒤에 공백 없이 다음 문장이 붙은 경우.
+ */
+const SENTENCE_SPLIT = /(?<=[.!?。！？…]["'”’)\]]*)\s+|(?<=[다요죠까네][.!?。！？])(?=[가-힣A-Za-z])/;
+export function splitSentences(text: string): string[] {
+  return String(text ?? '').split(SENTENCE_SPLIT).map((x) => x.trim()).filter(Boolean);
+}
+
+/**
+ * 긴 글을 문장 끝에서 잘라 조각으로 나눈다. 한 호출에 들어가면(기본 7,500자 이하) 쪼개지 않는다.
+ * 문장 하나가 한도보다 길 때만 공백(없으면 글자 수)에서 자른다.
+ */
+export function splitForTts(text: string, limit = TTS_CALL_LIMIT): string[] {
   const clean = String(text ?? '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!clean) return [];
-  const sentences = clean.split(/(?<=[.!?。！？])\s+|(?<=다\.)\s*/).map((s) => s.trim()).filter(Boolean);
+  if (clean.length <= limit) return [clean];
   const out: string[] = [];
   let cur = '';
   const push = () => { if (cur.trim()) out.push(cur.trim()); cur = ''; };
-  for (const s of sentences) {
+  for (const s of splitSentences(clean)) {
     if (s.length > limit) {
       push();
       let rest = s;
@@ -423,17 +449,20 @@ const b64ToBytes = (s: string): Uint8Array => {
 };
 const isPcmMime = (m: string) => /l16|pcm|raw/i.test(m);
 
-/** 1순위: 허브 Gemini TTS (hub-ai/tts) */
+/** 허브가 막혔을 때(권한·미지원·한도) 한동안 다시 두드리지 않는다 (함수 인스턴스 메모리 기준) */
+const COOLDOWN_MS = 10 * 60_000;
 let hubTtsBlockedUntil = 0;
+let hubTtsBlockStatus = 0;
+const hubTtsBlocked = () => (hubTtsBlockedUntil > Date.now() ? hubTtsBlockedUntil : 0);
+
+/** 허브 Gemini TTS (hub-ai/tts) — 이 앱의 유일한 음성 엔진 */
 async function geminiTts(chunk: string, voice: string, direction = ''): Promise<TtsResult> {
-  const now = Date.now();
-  if (hubTtsBlockedUntil > now) throw Object.assign(new Error('허브 TTS 를 잠시 건너뜁니다.'), { skipped: true });
-  // Gemini TTS 는 글 안의 '연기 지시'를 읽지 않고 연기로만 받아들인다(실서버 확인).
-  // 그래도 지시문은 Gemini 에만 붙인다 — Edge·구글 음성은 그대로 읽어 버리기 때문.
+  const until = hubTtsBlocked();
+  if (until) throw Object.assign(new Error('허브 TTS 를 잠시 건너뜁니다.'), { skipped: true, status: hubTtsBlockStatus, cooldownUntil: until });
   const spoken = direction ? `${direction} Say this: ${chunk}` : chunk;
   try {
-    const r = await askHubTts({ text: spoken, voice, model: 'gemini:gemini-2.5-flash-preview-tts', timeoutMs: 45_000 });
-    const mime = r.mime || 'audio/mpeg';
+    const r = await askHubTts({ text: spoken, voice, model: 'gemini:gemini-2.5-flash-preview-tts', timeoutMs: 80_000 });
+    const mime = r.mime || 'audio/wav';
     const all = r.parts.map(b64ToBytes);
     const merged = new Uint8Array(all.reduce((n, x) => n + x.length, 0));
     let off = 0;
@@ -443,99 +472,14 @@ async function geminiTts(chunk: string, voice: string, direction = ''): Promise<
     return { bytes, provider: 'gemini-tts', mime: isPcmMime(mime) ? 'audio/wav' : mime, voice };
   } catch (e) {
     const status = (e as { status?: number }).status ?? 0;
-    // 허브가 아직 /tts 를 모르면(404·405·403) 10분 동안 다시 두드리지 않는다
-    if (status === 404 || status === 405 || status === 403) hubTtsBlockedUntil = now + 10 * 60_000;
+    // 권한(403)·미지원(404·405)·한도(429)는 10분 동안 다시 부르지 않는다
+    if (status === 403 || status === 404 || status === 405 || status === 429) {
+      hubTtsBlockedUntil = Date.now() + COOLDOWN_MS;
+      hubTtsBlockStatus = status;
+      (e as { cooldownUntil?: number }).cooldownUntil = hubTtsBlockedUntil;
+    }
     throw e;
   }
-}
-
-/** 구글 번역 TTS (키 없이 동작하는 무료 음성) — 170자 이하 조각 하나를 MP3 로 */
-async function googleTts(chunk: string, lang = 'ko'): Promise<Uint8Array> {
-  const q = encodeURIComponent(chunk);
-  const url = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${lang}&q=${q}`;
-  const r = await fetch(url, {
-    headers: { 'User-Agent': UA, 'Referer': 'https://translate.google.com/', 'Accept': 'audio/mpeg,*/*' },
-    signal: AbortSignal.timeout(12_000),
-  });
-  if (!r.ok) { await r.body?.cancel(); throw new Error(`google tts ${r.status}`); }
-  const buf = new Uint8Array(await r.arrayBuffer());
-  const isMp3 = (buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) || (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0);
-  if (!isMp3 || buf.length < 1200) throw new Error(`google tts 응답이 음성이 아님 (${buf.length}B)`);
-  return buf;
-}
-
-const EDGE_TRUSTED = '6A5AA1D4EAFF4E9FB37E23D68491D6F4';
-const WIN_EPOCH = 11644473600;
-async function edgeSecMsGec(): Promise<string> {
-  let ticks = Date.now() / 1000 + WIN_EPOCH;
-  ticks -= ticks % 300;
-  const str = `${Math.floor(ticks * 1e7)}${EDGE_TRUSTED}`;
-  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
-  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
-}
-const edgeStamp = () => new Date().toISOString().replace(/[-:]/g, '').replace('T', ' ').replace('Z', '').slice(0, 19) + 'Z';
-
-/** 2순위: 마이크로소프트 Edge 의 신경망 TTS (키 없이 WebSocket) — 막히면 예외 */
-async function edgeTts(chunk: string, voice = 'ko-KR-SunHiNeural', rate = '+0%', pitch = '+0Hz'): Promise<Uint8Array> {
-  const gec = await edgeSecMsGec();
-  const conn = crypto.randomUUID().replace(/-/g, '');
-  const url = `wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=${EDGE_TRUSTED}&Sec-MS-GEC=${gec}&Sec-MS-GEC-Version=1-131.0.2903.86&ConnectionId=${conn}`;
-  const ws = new WebSocket(url);
-  ws.binaryType = 'arraybuffer';
-  const chunks: Uint8Array[] = [];
-  const done = new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => { try { ws.close(); } catch { /* noop */ } reject(new Error('edge tts timeout')); }, 12_000);
-    ws.onopen = () => {
-      const cfg = { context: { synthesis: { audio: { metadataoptions: { sentenceBoundaryEnabled: 'false', wordBoundaryEnabled: 'false' }, outputFormat: 'audio-24khz-48kbitrate-mono-mp3' } } } };
-      ws.send(`X-Timestamp:${edgeStamp()}\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n${JSON.stringify(cfg)}`);
-      const ssml = `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='ko-KR'><voice name='${voice}'><prosody rate='${rate}' pitch='${pitch}'>${chunk.replace(/[<>&]/g, ' ')}</prosody></voice></speak>`;
-      ws.send(`X-RequestId:${conn}\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:${edgeStamp()}\r\nPath:ssml\r\n\r\n${ssml}`);
-    };
-    ws.onmessage = (ev) => {
-      if (typeof ev.data === 'string') {
-        if (ev.data.includes('Path:turn.end')) { clearTimeout(timer); try { ws.close(); } catch { /* noop */ } resolve(); }
-        return;
-      }
-      const buf = new Uint8Array(ev.data as ArrayBuffer);
-      const hlen = (buf[0] << 8) | buf[1];
-      if (hlen < 300 && hlen + 2 < buf.length) chunks.push(buf.slice(hlen + 2));
-    };
-    ws.onerror = () => { clearTimeout(timer); reject(new Error('edge tts 연결 실패')); };
-    ws.onclose = (e) => { clearTimeout(timer); reject(new Error(`edge tts 닫힘 ${e.code}`)); };
-  });
-  await done;
-  const total = chunks.reduce((n, c) => n + c.length, 0);
-  if (!total) throw new Error('edge tts 음성 없음');
-  const out = new Uint8Array(total); let off = 0;
-  for (const c of chunks) { out.set(c, off); off += c.length; }
-  return out;
-}
-
-/** 한 조각을 정한 순서대로 시도한다 */
-async function ttsOnce(chunk: string, o: { voice: VoiceCfg; provider: string; direction?: string }): Promise<TtsResult> {
-  const v = o.voice;
-  const want = o.provider;
-  const tryGemini = want === 'auto' || want === 'gemini';
-  const tryEdge = want === 'auto' || want === 'edge';
-  const tryGoogle = want === 'auto' || want === 'edge' || want === 'google';
-  if (want === 'gemini') return await geminiTts(chunk, v.gemini, o.direction ?? '');
-  if (tryGemini) {
-    try { return await geminiTts(chunk, v.gemini, o.direction ?? ''); }
-    catch (e) { console.log(FN, 'gemini tts skip', ((e as { status?: number }).status ?? 0), String((e as Error).message).slice(0, 120)); }
-  }
-  if (tryEdge) {
-    for (const voice of [...new Set([v.edge, EDGE_FALLBACK])]) {
-      try {
-        const bytes = await edgeTts(chunk, voice, v.edgeRate, v.pitch);
-        return { bytes, provider: 'edge-tts', mime: 'audio/mpeg', voice };
-      } catch (e) { console.log(FN, 'edge tts fail', voice, String((e as Error).message).slice(0, 100)); }
-    }
-  }
-  if (tryGoogle) {
-    const bytes = await googleTts(chunk);
-    return { bytes, provider: 'google-tts', mime: 'audio/mpeg', voice: 'google-ko' };
-  }
-  throw new Error('쓸 수 있는 음성 엔진이 없습니다.');
 }
 
 function toBase64(bytes: Uint8Array): string {
@@ -545,50 +489,98 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(s);
 }
 
-async function tts(req: Request): Promise<Response> {
+// 같은 글·목소리·표정은 다시 합성하지 않는다 (함수 인스턴스 메모리 · 최근 24개 · 30분)
+type CacheHit = { at: number; mime: string; voice: string; parts: string[] };
+const ttsCache = new Map<string, CacheHit>();
+const CACHE_MAX = 24;
+const CACHE_TTL = 30 * 60_000;
+function cacheGet(k: string): CacheHit | null {
+  const h = ttsCache.get(k);
+  if (!h) return null;
+  if (Date.now() - h.at > CACHE_TTL) { ttsCache.delete(k); return null; }
+  ttsCache.delete(k); ttsCache.set(k, h); // 최근 사용 순서로
+  return h;
+}
+function cacheSet(k: string, h: CacheHit) {
+  ttsCache.set(k, h);
+  while (ttsCache.size > CACHE_MAX) ttsCache.delete(ttsCache.keys().next().value as string);
+}
+
+// 사용자별 분당 요청 수 제한 (함수 인스턴스 메모리) — 허브 한도를 한 사람이 다 쓰지 않게
+const RATE_PER_MIN = 30;
+const rate = new Map<string, number[]>();
+function rateLimited(id: string): number {
+  const now = Date.now();
+  const list = (rate.get(id) ?? []).filter((t) => now - t < 60_000);
+  if (list.length >= RATE_PER_MIN) { rate.set(id, list); return list[0] + 60_000; }
+  list.push(now); rate.set(id, list);
+  if (rate.size > 500) for (const k of rate.keys()) { if (!(rate.get(k) ?? []).some((t) => now - t < 60_000)) rate.delete(k); }
+  return 0;
+}
+
+async function tts(req: Request, user: User): Promise<Response> {
+  // Gemini 음성은 허브 한도(앱 전체)를 쓰므로 로그인한 사람만. 손님은 화면이 브라우저 음성+자막으로 미리보기한다.
+  if (!user) {
+    return json(req, 401, { ok: false, fallback: 'browser', need_login: true, error: '서버 음성은 로그인한 뒤에 쓸 수 있어요. (손님은 브라우저 음성으로 미리 들을 수 있어요)' });
+  }
   const t = await req.text();
-  if (t.length > 8000) return json(req, 413, { error: '음성 요청이 너무 큽니다.' });
+  if (t.length > 40_000) return json(req, 413, { ok: false, fallback: 'browser', error: '음성 요청이 너무 큽니다.' });
   let b: Record<string, unknown>;
-  try { b = JSON.parse(t || '{}') as Record<string, unknown>; } catch { return json(req, 400, { error: 'JSON 형식이 아닙니다.' }); }
-  const text = String(typeof b.text === 'string' ? b.text : '').trim().slice(0, 1000);
-  if (text.replace(/\s/g, '').length < 1) return json(req, 400, { error: '읽을 글(text)이 없습니다.' });
+  try { b = JSON.parse(t || '{}') as Record<string, unknown>; } catch { return json(req, 400, { ok: false, error: 'JSON 형식이 아닙니다.' }); }
+  const text = String(typeof b.text === 'string' ? b.text : '').trim().slice(0, TTS_TEXT_MAX);
+  if (text.replace(/\s/g, '').length < 1) return json(req, 400, { ok: false, error: '읽을 글(text)이 없습니다.' });
   const rawAvatar = String(b.avatar ?? 'teacher');
   const avatar = Object.prototype.hasOwnProperty.call(VOICES, rawAvatar)
     ? rawAvatar
     : (LEGACY_AVATAR[rawAvatar] ?? 'teacher');
-  // 예전 클라이언트 호환: voice 에 ko-KR-…Neural 이 오면 그 목소리를 쓴다
-  const legacyVoice = /^ko-KR-[A-Za-z]+Neural$/.test(String(b.voice ?? '')) ? String(b.voice) : '';
-  const voiceCfg = legacyVoice ? { ...VOICES[avatar], edge: legacyVoice } : VOICES[avatar];
-  // 장면 표정(선택)에 맞춰 연기 지시를 한 줄 덧붙인다
+  const voiceCfg = VOICES[avatar];
   const mood = String(b.mood ?? '');
   const direction = [voiceCfg.direction, MOOD_TONE[mood] ?? ''].filter(Boolean).join(' ');
-  const provider = ['auto', 'gemini', 'edge', 'google'].includes(String(b.provider)) ? String(b.provider) : 'auto';
 
-  const chunks = splitForTts(text, 170).slice(0, 8);
-  if (!chunks.length) return json(req, 400, { error: '읽을 글(text)이 없습니다.' });
+  const chunks = splitForTts(text);
+  if (!chunks.length) return json(req, 400, { ok: false, error: '읽을 글(text)이 없습니다.' });
+
+  const key = `${voiceCfg.gemini}|${direction}|${text}`;
+  const hit = cacheGet(key);
+  if (hit) {
+    return json(req, 200, { ok: true, mime: hit.mime, provider: 'gemini-tts', voice: hit.voice, engines: ['gemini-tts'], parts: hit.parts, parts_count: hit.parts.length, ms: 0, cached: true });
+  }
+
+  const until = hubTtsBlocked();
+  if (until) {
+    return json(req, 200, { ok: false, fallback: 'browser', error: '서버 음성을 잠시 쉬고 있어요. (브라우저 음성으로 대신합니다)', status: hubTtsBlockStatus, cooldown_until: until });
+  }
+  const wait = rateLimited(user.id);
+  if (wait) {
+    return json(req, 200, { ok: false, fallback: 'browser', error: '음성 요청이 너무 잦아요. 잠시 뒤 다시 시도해 주세요.', status: 429, cooldown_until: wait, rate_limited: true });
+  }
+
   const started = Date.now();
   const parts: string[] = [];
-  const used: string[] = [];
-  let mime = 'audio/mpeg';
+  let mime = 'audio/wav';
   let voice = '';
   for (const c of chunks) {
     try {
-      const r = await ttsOnce(c, { voice: voiceCfg, provider, direction });
-      used.push(r.provider);
+      const r = await geminiTts(c, voiceCfg.gemini, direction);
       mime = r.mime;
       voice = r.voice;
       parts.push(toBase64(r.bytes));
     } catch (e) {
       const msg = (e as Error).message;
-      console.error(FN, 'tts fail', msg);
-      return json(req, 200, { ok: false, fallback: 'browser', error: '서버 음성 합성을 쓰지 못했습니다.', detail: msg, status: (e as { status?: number }).status ?? 0, tried: chunks.length });
+      const status = (e as { status?: number }).status ?? 0;
+      const cooldownUntil = (e as { cooldownUntil?: number }).cooldownUntil ?? 0;
+      console.error(FN, 'tts fail', status, msg.slice(0, 160));
+      return json(req, 200, {
+        ok: false, fallback: 'browser', error: '서버 음성 합성을 쓰지 못했습니다. (브라우저 음성으로 대신합니다)',
+        detail: msg.slice(0, 200), status, tried: chunks.length, ...(cooldownUntil ? { cooldown_until: cooldownUntil } : {}),
+      });
     }
   }
-  const main = used[0] && used.every((x) => x === used[0]) ? used[0] : (used[0] ?? 'google-tts');
-  console.log(FN, 'tts ok', { provider: main, engines: [...new Set(used)], parts: parts.length, ms: Date.now() - started, chars: text.length, avatar });
+  cacheSet(key, { at: Date.now(), mime, voice, parts });
+  console.log(FN, 'tts ok', { calls: chunks.length, ms: Date.now() - started, chars: text.length, avatar });
   return json(req, 200, {
-    ok: true, mime, provider: main, voice,
-    engines: [...new Set(used)], parts, parts_count: parts.length, ms: Date.now() - started,
+    ok: true, mime, provider: 'gemini-tts', voice,
+    engines: ['gemini-tts'], parts, parts_count: parts.length, ms: Date.now() - started,
   });
 }
 
@@ -610,7 +602,7 @@ if (!Deno.env.get('LESSON_VIDEO_NO_SERVE')) Deno.serve(async (req) => {
     }
     if (path === '/generate' && req.method === 'POST') return await generate(req, user);
     if (path === '/illustrate' && req.method === 'POST') return await illustrate(req, user);
-    if (path === '/tts' && req.method === 'POST') return await tts(req);
+    if (path === '/tts' && req.method === 'POST') return await tts(req, user);
     return json(req, 404, { error: '없는 경로입니다.' });
   } catch (e) {
     console.error(FN, (e as { code?: string })?.code ?? '', (e as Error)?.message ?? e);
