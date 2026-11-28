@@ -60,6 +60,14 @@ const short = (s, n = 30) => {
   const t = String(s ?? '').replace(/[.!?。！？]+$/, '').trim();
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };
+/** 장면 제목용 — 말줄임표 없이 낱말 경계에서 자른다 */
+const headline = (s, n = 26) => {
+  const t = String(s ?? '').replace(/[.!?。！？]+$/, '').trim();
+  if (t.length <= n) return t;
+  const cut = t.slice(0, n);
+  const sp = cut.lastIndexOf(' ');
+  return (sp > n * 0.45 ? cut.slice(0, sp) : cut).trim();
+};
 
 /** 문장 묶음에서 핵심 요점 후보 뽑기 */
 function pointsFrom(group, n = 3) {
@@ -146,7 +154,7 @@ export function buildLocalScenes({ title, subject, grade, durationMin = 3, style
     const lead = i === 0 ? '' : `${bridge[i % bridge.length]} `;
     const narration = `${lead}${g.join(' ')}`.slice(0, 480);
     scenes.push(newScene({
-      title: short(g[0], 24) || `${i + 1}번째 이야기`,
+      title: headline(g[0], 26) || `${i + 1}번째 이야기`,
       badge: layout === 'steps' ? '단계' : layout === 'compare' ? '비교' : layout === 'quiz' ? '확인' : '핵심',
       layout,
       keyPoints: keyPoints.length ? keyPoints : [short(g[0], 28)],
