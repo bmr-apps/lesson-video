@@ -343,6 +343,19 @@ function setPlayLabel(playing) {
   b.classList.toggle('playing', playing);
 }
 
+// 서버 음성이 없는 장면은 브라우저 음성(Web Speech)으로 들려준다 (미리보기 전용 · 녹화에는 들어가지 않음)
+function speakFallback(scene, signal) {
+  try {
+    if (!('speechSynthesis' in window) || !scene?.narration) return;
+    if (signal === 'stop') { speechSynthesis.cancel(); return; }
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(scene.narration);
+    u.lang = 'ko-KR';
+    u.rate = Math.min(2, Math.max(0.5, rateOf()));
+    speechSynthesis.speak(u);
+  } catch { /* 지원하지 않는 브라우저 */ }
+}
+
 async function playPreview() {
   if (state.playing) { stopPreview(); return; }
   if (!state.scenes.length) return;
@@ -358,13 +371,18 @@ async function playPreview() {
   player = runTimeline({
     canvas: $('#stage'), segs, total, startAt, engine: e,
     subtitleOn: subtitlesOn(), avatar: state.meta.avatar, metaLine: metaLine(),
-    onScene: (i) => { if (i !== state.selected) { state.selected = i; renderSceneList(); syncEditor(); } },
+    onScene: (i) => {
+      if (i !== state.selected) { state.selected = i; renderSceneList(); syncEditor(); }
+      const sc = state.scenes[i];
+      if (sc && !bank?.get(sc, voiceId())?.parts?.length) speakFallback(sc);
+    },
     onProgress: (ratio, i) => {
       $('#tl-fill').style.width = `${Math.round(ratio * 100)}%`;
       $('#play-time').textContent = `${i + 1} / ${segs.length} · ${fmt(total * ratio)} / ${fmt(total)}`;
     },
     onDone: () => {
       state.playing = false; setPlayLabel(false); player = null;
+      speakFallback(null, 'stop');
       state.selected = 0; renderSceneList(); syncEditor(); paint(0);
     },
   });
@@ -372,6 +390,7 @@ async function playPreview() {
 
 function stopPreview() {
   if (player) player();
+  speakFallback(null, 'stop');
   player = null;
   state.playing = false;
   setPlayLabel(false);
