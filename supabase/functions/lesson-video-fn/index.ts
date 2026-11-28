@@ -270,13 +270,15 @@ async function generate(req: Request, user: User): Promise<Response> {
   const messages = [{ role: 'user' as const, content: userPrompt(input) }];
 
   let lastErr = '';
+  const models: (string | undefined)[] = ['gemini:gemini-3.8-flash', undefined];
   for (let attempt = 0; attempt < 2; attempt++) {
     const started = Date.now();
+    const chosenModel = models[attempt];
     try {
       const ai = await askHubAi({
         system: systemPrompt(),
         messages,
-        model: 'gemini:gemini-2.5-flash',
+        ...(chosenModel ? { model: chosenModel } : {}),
         max_tokens: Math.min(14000, baseTokens + attempt * 2500),
         temperature: attempt === 0 ? 0.7 : 0.3,
         response_mime_type: 'application/json',
@@ -285,7 +287,7 @@ async function generate(req: Request, user: User): Promise<Response> {
       console.log(FN, 'generate ok', { attempt, scenes: scenes.length, totalSec, ms: Date.now() - started, tokens: ai.tokens.total });
       return json(req, 200, {
         ok: true, scenes, total_sec: totalSec,
-        meta: { model: ai.model || 'gemini:gemini-2.5-flash', provider: ai.provider, tokens: ai.tokens, attempt, ms: Date.now() - started },
+        meta: { model: ai.model || chosenModel || 'hub-default', provider: ai.provider, tokens: ai.tokens, attempt, ms: Date.now() - started },
       });
     } catch (e) {
       lastErr = (e as Error)?.message ?? String(e);
