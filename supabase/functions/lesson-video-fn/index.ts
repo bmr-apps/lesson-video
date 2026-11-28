@@ -266,7 +266,7 @@ async function generate(req: Request, user: User): Promise<Response> {
   }
 
   const input = { title, subject, grade, durationMin, style, sourceText };
-  const maxTokens = Math.min(9000, 1600 + durationMin * 1500);
+  const baseTokens = Math.min(12000, 2000 + durationMin * 1800);
   const messages = [{ role: 'user' as const, content: userPrompt(input) }];
 
   let lastErr = '';
@@ -277,7 +277,7 @@ async function generate(req: Request, user: User): Promise<Response> {
         system: systemPrompt(),
         messages,
         model: 'gemini:gemini-2.5-flash',
-        max_tokens: maxTokens,
+        max_tokens: Math.min(14000, baseTokens + attempt * 2500),
         temperature: attempt === 0 ? 0.7 : 0.3,
         response_mime_type: 'application/json',
       });

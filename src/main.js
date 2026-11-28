@@ -364,6 +364,7 @@ function updateVoiceState() {
     el.className = 'voice-state ok';
   }
   renderSceneList();
+  if (state.step === 3) updateSummary();
 }
 
 /** 지금 음성 엔진 이름 (화면 표시용) */
@@ -495,7 +496,8 @@ function shrinkImage(dataUrl, W = 560, H = 400) {
  */
 async function addIllustrations(scenes) {
   if (!state.user || !state.meta.illustration || !scenes?.length) return;
-  if (local.get('illustUnsupported', false)) return;
+  const skipUntil = Number(local.get('illustUnsupportedUntil', 0)) || 0;
+  if (skipUntil > Date.now()) return;
   const picks = [scenes[0], ...scenes.slice(1).filter((s) => s.layout !== 'quiz' && s.layout !== 'summary').slice(0, 2)]
     .filter(Boolean).slice(0, 3);
   let done = 0;
@@ -508,7 +510,7 @@ async function addIllustrations(scenes) {
     });
     if (!j?.ok) {
       if (j?.skipped) {
-        local.set('illustUnsupported', true);
+        local.set('illustUnsupportedUntil', Date.now() + 24 * 60 * 60 * 1000);
         toast(`AI 삽화는 지금 허브에서 쓸 수 없어 생략했어요. (${j.reason || '미지원'})`, false, 5200);
       }
       break;
