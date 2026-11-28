@@ -4,7 +4,7 @@ import './style.css';
 import { applyAppInfo } from './app-info.js';
 import { loginWithGoogle, logout, onUserChange } from './auth.js';
 import { local } from './store.js';
-import { AVATARS, AVATAR_BY_ID, loadAvatarImages } from './avatar.js';
+import { AVATARS, AVATAR_BY_ID, avatarOf, loadAvatarImages } from './avatar.js';
 import { drawFrame, sentenceAt, onSceneImageReady } from './render.js';
 import {
   DURATIONS, STYLES, LAYOUT_OPTIONS, MOOD_OPTIONS, DIAGRAM_OPTIONS, SAMPLE, SAMPLE_SCENES,
@@ -320,7 +320,7 @@ function scheduleRender() {
 function startHero() {
   if (heroRaf) return;
   const canvas = $('#hero-canvas');
-  if (!heroScene) heroScene = buildLocalScenes(SAMPLE.metaConfig ?? { ...SAMPLE.meta, sourceText: SAMPLE.text })[0];
+  if (!heroScene) heroScene = newScene(SAMPLE_SCENES[0]);
   const ctx = canvas.getContext('2d');
   const loop = (ts) => {
     heroRaf = requestAnimationFrame(loop);
@@ -332,7 +332,7 @@ function startHero() {
       mouth: 0.18 + 0.5 * Math.abs(Math.sin(t * 4.4)), blink: (t % 3.3) < 0.12 ? 1 : 0,
       t, p: Math.min(0.95, p), subtitleOn: true,
       subtitle: sentenceAt(heroScene.narration, p), overall: p, metaLine: '과학 · 중학교 2학년',
-      agenda: ['빛과 물, 이산화탄소', '낮과 밤의 차이', '광합성 확인 퀴즈'],
+      agenda: SAMPLE_SCENES.slice(1, 4).map((x) => x.title),
     });
   };
   heroRaf = requestAnimationFrame(loop);
@@ -696,7 +696,7 @@ function updateSummary() {
   $('#sum-title').textContent = state.meta.title || '(제목 없음)';
   $('#sum-scenes').textContent = `${state.scenes.length}장면`;
   $('#sum-length').textContent = `${fmt(total)} (${total}초)`;
-  $('#sum-avatar').textContent = AVATAR_BY_ID[state.meta.avatar]?.name ?? '-';
+  $('#sum-avatar').textContent = avatarOf(state.meta.avatar).name;
   const ready = bank ? state.scenes.filter((s) => bank.status(s, avatarId()) === 'ready').length : 0;
   $('#sum-voice').textContent = ready ? `한국어 음성 ${ready}/${state.scenes.length}` : '음성 준비 전 (자막·효과음으로도 가능)';
   $('#sum-engine').textContent = ready ? voiceEngineName() : '-';
